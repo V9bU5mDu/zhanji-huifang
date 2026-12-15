@@ -26,17 +26,21 @@ jobs:
           Copy-Item -LiteralPath "dist/战技回放.exe" -Destination "dist/pkg/战技回放/战技回放.exe"
           Copy-Item -LiteralPath "README.md" -Destination "dist/pkg/战技回放/README.md"
           Compress-Archive -Path "dist/pkg/战技回放" -DestinationPath "dist/战技回放_便携版.zip" -Force
+          # GitHub Releases 会把非 ASCII 资产名改写（例如变成 default.exe），
+          # 所以发布用英文文件名；下载后程序本身仍显示为「战技回放」。
+          Copy-Item -LiteralPath "dist/战技回放.exe" -Destination "dist/zhanji-huifang.exe"
+          Copy-Item -LiteralPath "dist/战技回放_便携版.zip" -Destination "dist/zhanji-huifang-portable.zip"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: zhanji-huifang-windows
           path: |
-            dist/战技回放.exe
-            dist/战技回放_便携版.zip
+            dist/zhanji-huifang.exe
+            dist/zhanji-huifang-portable.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/战技回放.exe
-            dist/战技回放_便携版.zip
+            dist/zhanji-huifang.exe
+            dist/zhanji-huifang-portable.zip

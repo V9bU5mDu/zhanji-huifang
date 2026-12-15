@@ -16,13 +16,13 @@
 
 ### 方式 A：单文件直装（推荐）
 
-1. 到本仓库的 **Releases** 页面，下载最新版的 **`战技回放.exe`**。
+1. 到本仓库的 **Releases** 页面，下载最新版的 **`zhanji-huifang.exe`**（下载后文件名叫 `zhanji-huifang.exe`，运行后程序名仍是「战技回放」；GitHub 会把中文资产名改写掉，所以发布用英文名）。
 2. 双击它。浏览器会自动打开页面并显示最近一场战斗；第一次运行还会自动在桌面生成快捷方式「战技回放」，以后双击桌面图标就行。
 3. 不需要解压、不需要安装 Node 或其他软件。
 
 ### 方式 B：压缩包版
 
-如果 Releases 里提供了 `战技回放_便携版.zip`：下载后**右键 → 全部解压缩**，再双击文件夹里的 `战技回放.exe`。
+如果 Releases 里提供了 `zhanji-huifang-portable.zip`：下载后**右键 → 全部解压缩**，再双击文件夹里的 `战技回放.exe`。
 （不要在压缩包预览窗口里直接双击，那样系统只会把 exe 单独解到临时目录。）
 
 ### 使用前需要有什么
@@ -131,7 +131,7 @@ npm run build
 
 - 构建需要 Node 22+（支持 `node:sea` 的单文件应用与资源内嵌）。脚本会优先使用 `runtime/node.exe`，也可以用环境变量 `LOA_NODE_EXE` 指定 Node 可执行文件。
 - 构建产物已把 `public/`、`cache/skill_meta.json`、`cache/buff_meta.json`、`app.ico` 全部嵌入 exe；exe 单独拷到任何文件夹都能运行，运行时会在 `%LOCALAPPDATA%\ZhanJiHuiFang\cache` 写缓存和日志。
-- 更新版本号时改 `package.json`、`server.js` 的 `APP_VER` 与 `tools/build_exe.js` 的 `VERSION`，然后打 tag（如 `v1.0.0`）推送到 GitHub，Actions 会自动构建并上传 exe / zip 到 Release（需允许 Actions 写入 Releases）。
+- 更新版本号时改 `package.json`、`server.js` 的 `APP_VER` 与 `tools/build_exe.js` 的 `VERSION`，然后打 tag（如 `v1.0.0`）推送到 GitHub，Actions 会自动构建并上传 `zhanji-huifang.exe` / `zhanji-huifang-portable.zip` 到 Release（需允许 Actions 写入 Releases）。
 
 ### 重新生成技能 / Buff 元数据（一般不需要）
 
