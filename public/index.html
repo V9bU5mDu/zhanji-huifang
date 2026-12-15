@@ -1,0 +1,1692 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=2.1.0">
+<title>战技回放</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0b0e13; color: #c9d1d9; overflow: hidden;
+    font: 14px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  #app { display: flex; height: 100%; }
+
+  /* ---------- 左侧场次 ---------- */
+  aside {
+    width: 310px; flex: none; display: flex; flex-direction: column;
+    background: #0e131a; border-right: 1px solid #1e2733;
+  }
+  .brand { padding: 18px 18px 4px; font-size: 19px; font-weight: 700; color: #e6edf3; letter-spacing: .5px; }
+  .sub { padding: 0 18px 14px; font-size: 12.5px; color: #6e7d92; }
+  #encSearch {
+    margin: 0 14px 12px; padding: 9px 12px; border-radius: 7px;
+    border: 1px solid #232d3b; background: #0a0e14; color: #c9d1d9; outline: none;
+    font: inherit; font-size: 13.5px;
+  }
+  #encSearch:focus { border-color: #2f81f7; }
+  #encList { flex: 1; overflow-y: auto; padding: 0 10px 14px; }
+  #encList::-webkit-scrollbar { width: 9px; }
+  #encList::-webkit-scrollbar-thumb { background: #1f2a38; border-radius: 4px; }
+  .enc { padding: 10px 12px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; }
+  .enc:hover { background: #141c26; }
+  .enc.on { background: #1a2636; box-shadow: inset 3px 0 0 #2f81f7; }
+  .enc .e1 { display: flex; gap: 8px; align-items: baseline; }
+  .enc .et { color: #7d8ea3; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+  .enc .eb { color: #d8e0ea; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .enc .e2 { color: #6e7d92; font-size: 12.5px; margin-top: 3px; }
+  .enc .dot { color: #2ea043; font-size: 11px; margin-left: auto; }
+  .none { color: #6e7d92; padding: 16px; font-size: 13.5px; }
+
+  /* ---------- 右侧主区 ---------- */
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  #placeholder { flex: 1; display: flex; align-items: center; justify-content: center; color: #465366; font-size: 14px; }
+
+  /* 加载/解析进度 */
+  #loading { flex: 1; display: flex; align-items: center; justify-content: center; }
+  .ld-box { width: 520px; max-width: 86%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .ld-title { font-size: 15px; font-weight: 600; color: #e6edf3; }
+  .ld-barline { display: flex; align-items: center; gap: 12px; width: 100%; }
+  .barwrap { flex: 1; height: 8px; background: #161f2b; border-radius: 4px; overflow: hidden; }
+  #barFill { height: 100%; width: 0; background: linear-gradient(90deg, #2f81f7, #56d4dd); border-radius: 4px; transition: width .2s linear; }
+  .ld-pct { width: 48px; text-align: right; font-size: 13px; color: #9fb0c5; font-variant-numeric: tabular-nums; }
+  .ld-detail { color: #8b9bb0; font-size: 12.5px; min-height: 20px; text-align: center; line-height: 1.7; }
+  .ld-detail.err { color: #ff7b72; }
+  .ld-hint { color: #55657a; font-size: 11.5px; text-align: center; }
+  .btn {
+    background: #1a2636; border: 1px solid #2d3e54; color: #c9d1d9; padding: 6px 16px;
+    border-radius: 6px; cursor: pointer; font: inherit; font-size: 12px;
+  }
+  .btn:hover { background: #22334a; }
+
+  /* 内容区 */
+  #content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 22px 8px; }
+  #head .h1 { font-size: 19px; font-weight: 700; color: #e6edf3; }
+  #head .h1 .gate { display: inline-block; margin-left: 10px; padding: 1px 8px; border-radius: 5px; background: #1b2534; color: #9fb0c5; font-size: 12.5px; font-weight: 500; vertical-align: 2px; }
+  #head .h2 { color: #7d8ea3; font-size: 13px; margin-top: 3px; }
+  .hd-right { display: flex; align-items: center; gap: 10px; flex: none; }
+  .uizoom { display: flex; align-items: center; gap: 2px; background: #10161e; border: 1px solid #1e2733; border-radius: 7px; padding: 2px; }
+  .uizoom button {
+    border: 0; background: transparent; color: #8b9bb0; cursor: pointer; font: inherit;
+    font-size: 13px; padding: 3px 9px; border-radius: 5px; line-height: 1.4;
+  }
+  .uizoom button:hover { background: #1c2a3c; color: #e6edf3; }
+  #uiPct { min-width: 44px; text-align: center; color: #9fb0c5; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  #btnExit { flex: none; }
+
+  .bar { display: flex; align-items: center; gap: 14px; padding: 8px 22px 10px; flex-wrap: wrap; }
+  .tabs { display: flex; background: #10161e; border: 1px solid #1e2733; border-radius: 7px; padding: 2px; }
+  .tabs button {
+    border: 0; background: transparent; color: #8b9bb0; padding: 6px 18px; border-radius: 5px;
+    cursor: pointer; font: inherit; font-size: 14px;
+  }
+  .tabs button.on { background: #22334a; color: #e6edf3; }
+  /* 技能筛选：自定义下拉，替代浏览器自带的 datalist */
+  .skillpick { position: relative; width: 290px; }
+  .skillpick .sp-ic {
+    position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+    width: 15px; height: 15px; color: #64758c; pointer-events: none;
+  }
+  #skillFilter {
+    width: 100%; padding: 7px 32px 7px 32px; border-radius: 8px; border: 1px solid #232d3b;
+    background: #0a0e14; color: #c9d1d9; outline: none; font: inherit; font-size: 13.5px;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  #skillFilter::placeholder { color: #55657a; }
+  #skillFilter:hover { border-color: #2d3e54; }
+  #skillFilter:focus, .skillpick.open #skillFilter {
+    border-color: #2f81f7; background: #0c121a;
+    box-shadow: 0 0 0 3px rgba(47,129,247,.16);
+  }
+  .sp-clear {
+    position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border: 0; border-radius: 50%; padding: 0;
+    background: #22334a; color: #c9d1d9; cursor: pointer; font: inherit;
+    font-size: 14px; line-height: 20px; text-align: center;
+  }
+  .sp-clear:hover { background: #2f4663; color: #fff; }
+  #skillMenu {
+    position: absolute; left: 0; top: calc(100% + 7px); width: 360px; max-width: 78vw;
+    max-height: 380px; overflow-y: auto; padding: 6px; z-index: 120;
+    background: #10161e; border: 1px solid #2b3b50; border-radius: 11px;
+    box-shadow: 0 18px 44px rgba(0,0,0,.58), 0 2px 6px rgba(0,0,0,.4);
+  }
+  #skillMenu::-webkit-scrollbar { width: 8px; }
+  #skillMenu::-webkit-scrollbar-thumb { background: #263547; border-radius: 5px; }
+  .sm-head {
+    padding: 5px 10px 7px; color: #64758c; font-size: 11.5px; letter-spacing: .4px;
+    border-bottom: 1px solid #1a2432; margin-bottom: 4px;
+  }
+  .sm-item {
+    display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+    border-radius: 7px; cursor: pointer; color: #c9d1d9; user-select: none;
+  }
+  .sm-item:hover, .sm-item.act { background: #1a2636; }
+  .sm-item.act { box-shadow: inset 0 0 0 1px #2f81f7; }
+  .sm-item .sicon { width: 28px; height: 28px; border-radius: 6px; }
+  .sm-name {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13.5px; color: #d8e0ea;
+  }
+  .sm-name.unk { color: #7b8da4; font-style: italic; }
+  .sm-cnt { flex: none; color: #6e7d92; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .sm-all { border-bottom: 1px solid #1a2432; border-radius: 7px 7px 0 0; margin-bottom: 4px; }
+  .sm-all .sm-ic-all {
+    width: 28px; height: 28px; border-radius: 6px; flex: none; background: #141c26;
+    color: #8b9bb0; display: inline-flex; align-items: center; justify-content: center; font-size: 16px;
+  }
+  .sm-empty { padding: 18px 10px; text-align: center; color: #6e7d92; font-size: 13px; }
+  #statLine { color: #7d8ea3; font-size: 13px; margin-left: auto; }
+
+  #chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 22px 12px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px 4px 8px; border-radius: 20px;
+    background: #111823; border: 1px solid #1e2733; color: #c9d1d9; cursor: pointer;
+    font: inherit; font-size: 13.5px;
+  }
+  .chip:hover { border-color: #2d3e54; }
+  .chip.off { opacity: .38; text-decoration: line-through; }
+  .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); display: inline-block; margin: 0 3px; }
+  .chip .cicon { width: 21px; height: 21px; border-radius: 4px; object-fit: cover; background: #0a0e14; }
+  .chip b { color: #7d8ea3; font-weight: 500; font-size: 12px; margin-left: 2px; }
+
+  /* ---------- 时间轴 ---------- */
+  .tl-toolbar {
+    display: flex; align-items: center; gap: 6px; padding: 0 22px 10px; flex-wrap: wrap;
+    color: #8b9bb0; font-size: 13px;
+  }
+  .tl-toolbar .lbl { color: #7d8ea3; margin-right: 4px; }
+  .tl-toolbar button {
+    background: #1a2636; border: 1px solid #2d3e54; color: #c9d1d9; width: 30px; height: 28px;
+    border-radius: 6px; cursor: pointer; font: inherit; font-size: 15px; line-height: 1;
+  }
+  .tl-toolbar button:hover { background: #22334a; }
+  .tl-toolbar button.wide { width: auto; padding: 0 12px; font-size: 13px; }
+  .tl-toolbar input[type=range] { width: 170px; accent-color: #2f81f7; cursor: pointer; }
+  #tlZoomPct { min-width: 50px; text-align: center; color: #c9d1d9; font-variant-numeric: tabular-nums; }
+  .tl-toolbar .hint { color: #5f7189; font-size: 12.5px; margin-left: 6px; }
+
+  #tlWrap { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 0 18px 0; display: flex; }
+  #tlLeft { flex: none; width: 156px; background: #0b0f15; border-right: 1px solid #1e2733; z-index: 3; }
+  #tlCorner { height: 40px; display: flex; align-items: flex-end; padding: 0 14px 9px; color: #6e7d92; font-size: 12.5px; border-bottom: 1px solid #17202b; }
+  #tlNames { will-change: transform; }
+  .tl-name { display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,.045); }
+  .tl-name:nth-child(even) { background: rgba(255,255,255,.022); }
+  .tl-name .pbar { width: 4px; align-self: stretch; background: var(--c); flex: none; margin-right: 2px; }
+  .tl-name .pn { color: #e0e8f0; font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tlRight { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }
+  #tlRight::-webkit-scrollbar { height: 11px; }
+  #tlRight::-webkit-scrollbar-thumb { background: #263547; border-radius: 6px; }
+  #tlRight::-webkit-scrollbar-thumb:hover { background: #33475f; }
+  #tlRight::-webkit-scrollbar-track { background: #0d1117; }
+  #tlSpace { position: relative; }
+  #tl { position: sticky; left: 0; top: 0; display: block; cursor: crosshair; }
+  .tl-empty { color: #6e7d92; padding: 28px 22px; font-size: 14px; }
+  #tlMiniWrap { padding: 0 34px 9px 174px; }
+  #tlMini { display: block; width: 100%; cursor: pointer; border-radius: 6px; }
+  #tip {
+    position: absolute; z-index: 10; pointer-events: none;
+    display: flex; align-items: center; gap: 8px;
+    background: #1c2634; border: 1px solid #33465e; border-radius: 7px;
+    padding: 6px 12px 6px 7px; font-size: 14px; color: #e6edf3; white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0,0,0,.45);
+  }
+  #tip .t { color: #8b9bb0; font-variant-numeric: tabular-nums; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+  #tip .who { color: #8b9bb0; font-size: 12.5px; }
+  #tip .sicon { width: 34px; height: 34px; border-radius: 6px; }
+  #tip .sname { font-weight: 600; }
+
+  /* ---------- 图标 ---------- */
+  .sicon {
+    width: 32px; height: 32px; border-radius: 6px; flex: none; object-fit: cover;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #161f2b; box-shadow: 0 0 0 1px rgba(255,255,255,.08) inset;
+  }
+  .sicon.fallback { color: #6f8199; font-size: 11px; font-weight: 600; letter-spacing: .2px; background: #141c26; }
+  .sn.unk { color: #7b8da4; font-style: italic; }
+
+  /* ---------- 顺序列表 ---------- */
+  #listWrap { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 28px; }
+  #listWrap::-webkit-scrollbar { width: 10px; }
+  #listWrap::-webkit-scrollbar-thumb { background: #1f2a38; border-radius: 4px; }
+  #listWrap::-webkit-scrollbar-thumb:hover { background: #2a3a4d; }
+  .orow {
+    display: grid; grid-template-columns: 64px 104px 210px minmax(0, 1fr); column-gap: 18px;
+    align-items: center; height: 48px; padding: 0 14px;
+    border-bottom: 1px solid rgba(255,255,255,.045);
+  }
+  #rowsBox .orow:nth-child(even) { background: rgba(255,255,255,.018); }
+  #rowsBox .orow:hover { background: #141c26; }
+  .orow.head {
+    position: sticky; top: 0; z-index: 2; height: 38px;
+    color: #7d8ea3; font-size: 12.5px; font-weight: 500; letter-spacing: .5px;
+    border-bottom: 1px solid #1e2733; background: #0b0e13;
+  }
+  .orow.head:hover { background: #0b0e13; }
+  .seq { text-align: right; color: #53637a; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .ot { text-align: right; color: #9fb0c5; font-size: 13.5px; font-variant-numeric: tabular-nums; font-family: "Cascadia Mono", Consolas, monospace; }
+  .ow { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .ow .pdot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .ow .pn { color: var(--c); font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .os { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .os .sn { color: #e6edf3; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #listMore { margin: 16px 12px 6px; color: #6e7d92; font-size: 13px; text-align: center; }
+
+  .bye { height: 100%; display: flex; align-items: center; justify-content: center; color: #8b9bb0; font-size: 16px; }
+
+  /* ---------- 单次施放详情 ---------- */
+  #detail {
+    position: fixed; z-index: 40; top: 16px; right: 16px; bottom: 16px; width: 376px;
+    max-width: calc(100vw - 36px); display: flex; flex-direction: column; overflow: hidden;
+    background: #0f1620; border: 1px solid #2b3b50; border-radius: 12px;
+    box-shadow: 0 20px 55px rgba(0,0,0,.58), 0 0 0 1px rgba(255,255,255,.025) inset;
+  }
+  #detail .d-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid #1b2736; background: linear-gradient(180deg, #141f2d, #0f1620); }
+  #detail .d-icon { width: 54px; height: 54px; border-radius: 9px; flex: none; object-fit: cover; background: #0a0e14; box-shadow: 0 0 0 1px rgba(255,255,255,.10) inset; }
+  #detail .d-icon.fallback { display: flex; align-items: center; justify-content: center; font-size: 17px; letter-spacing: 0; background: #141c26; }
+  #detail .d-tit { flex: 1; min-width: 0; }
+  #detail .d-name { font-size: 16.5px; font-weight: 700; color: #eaf1f9; line-height: 1.35; word-break: break-word; }
+  #detail .d-sub { color: #7d8ea3; font-size: 12.5px; margin-top: 4px; line-height: 1.55; }
+  #detail .d-close { flex: none; border: 0; background: #1a2738; color: #9fb0c5; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; font-size: 17px; line-height: 1; }
+  #detail .d-close:hover { background: #273b54; color: #fff; }
+  #detail .d-body { flex: 1; overflow-y: auto; padding: 12px 14px 22px; }
+  #detail .d-body::-webkit-scrollbar { width: 9px; }
+  #detail .d-body::-webkit-scrollbar-thumb { background: #243346; border-radius: 5px; }
+  .d-sec { color: #8b9bb0; font-size: 12.5px; font-weight: 600; margin: 15px 0 8px; display: flex; align-items: center; gap: 8px; }
+  .d-sec:first-child { margin-top: 2px; }
+  .d-sec::before { content: ""; width: 3px; height: 12px; border-radius: 2px; background: #3f7fd4; flex: none; }
+  .d-sec .cnt { color: #6e8098; font-weight: 500; margin-left: auto; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { background: #131c28; border: 1px solid #1f2d3f; border-radius: 8px; padding: 8px 10px; min-width: 0; }
+  .stat .k { color: #6e8098; font-size: 11.5px; }
+  .stat .v { color: #e6edf3; font-size: 16px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat .v small { font-size: 11.5px; color: #8b9bb0; font-weight: 500; margin-left: 4px; }
+  .stat.crit { grid-column: 1 / -1; border-color: #3b3020; }
+  .stat.crit .v { color: #ffb454; }
+  .critbar { height: 6px; border-radius: 3px; background: #1b2635; overflow: hidden; margin-top: 7px; }
+  .critbar i { display: block; height: 100%; background: linear-gradient(90deg, #ff9b3d, #ffd166); border-radius: 3px; }
+  .d-note { color: #6e8098; font-size: 12px; line-height: 1.65; background: #121a25; border: 1px solid #1d2a3a; border-radius: 8px; padding: 9px 10px; }
+  .bgroup { margin-top: 10px; }
+  .bgroup:first-of-type { margin-top: 0; }
+  .bgroup .bt { color: #7d8ea3; font-size: 12px; margin-bottom: 6px; }
+  .bchips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .bchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 9px 3px 4px; background: #131c28; border: 1px solid #243347; border-radius: 7px; color: #d6e0eb; font-size: 12.5px; line-height: 1.5; }
+  .bchip img { width: 24px; height: 24px; border-radius: 5px; flex: none; object-fit: cover; background: #0a0e14; }
+  .bchip img.err { display: none; }
+  .bchip .bfb { width: 24px; height: 24px; border-radius: 5px; flex: none; display: none; align-items: center; justify-content: center; background: #223044; color: #9fc4ef; font-size: 11px; font-weight: 700; }
+  .bchip img.err + .bfb, .bchip .bfb.solo { display: inline-flex; }
+  .bchip .bn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 250px; }
+  .bchip.debuff { border-color: #4a2d2d; background: #1c1517; color: #efcaca; }
+  .d-foot { color: #55667c; font-size: 11.5px; line-height: 1.65; margin-top: 14px; }
+  .clickhint { color: #58a6ff; font-size: 11.5px; margin-left: 2px; }
+  .orow.clickable { cursor: pointer; }
+  .orow.sel { background: #17273b !important; box-shadow: inset 3px 0 0 #58a6ff; }
+
+  /* 左侧数据目录 / 刷新 */
+  .mini-btn {
+    border: 1px solid #253447; background: #131c27; color: #8b9bb0; cursor: pointer;
+    font: inherit; font-size: 11.5px; padding: 2px 9px; border-radius: 6px; flex: none;
+  }
+  .mini-btn:hover { background: #1c2a3b; color: #d6e0eb; }
+  .data-info {
+    display: flex; align-items: center; gap: 6px; margin: 0 14px 12px; padding: 6px 9px;
+    background: #0b1017; border: 1px solid #1a2432; border-radius: 6px;
+    color: #6e7d92; font-size: 11.5px; min-width: 0;
+  }
+  .data-info .di-k { color: #53637a; flex: none; }
+  .data-info .di-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+
+  /* 找不到数据时的引导 */
+  .help { padding: 10px 6px 4px; color: #8b9bb0; font-size: 12.5px; line-height: 1.7; }
+  .help .ht { color: #e6edf3; font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+  .help .hp { margin-bottom: 8px; }
+  .help .hp b { color: #c9d1d9; }
+  .help .hs { margin: 0 0 12px; padding-left: 19px; color: #9fb0c5; }
+  .help .hs li { margin-bottom: 3px; }
+  .help .hpath { margin-top: 10px; color: #5f7189; font-size: 11.5px; word-break: break-all; }
+
+  /* 使用说明弹层 */
+  #helpMask { position: fixed; inset: 0; z-index: 500; background: rgba(3, 6, 10, .66); display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .help-card { width: 560px; max-width: 100%; max-height: 84vh; overflow-y: auto; background: #0f1620; border: 1px solid #2b3b50; border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,.6); padding: 18px 22px 16px; color: #c9d1d9; font-size: 13.5px; line-height: 1.75; }
+  .help-card h3 { margin: 0 0 8px; font-size: 17px; color: #eaf1f9; }
+  .help-card ul { margin: 0 0 10px; padding-left: 20px; }
+  .help-card li { margin-bottom: 4px; }
+  .help-card b { color: #e6edf3; }
+  .help-card .hc-foot { margin-top: 8px; padding-top: 10px; border-top: 1px solid #1e2a3a; color: #7d8ea3; font-size: 12.5px; }
+  .help-card .hc-close { margin-top: 12px; float: right; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <div class="brand">战技回放</div>
+    <div class="sub" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <span>看完一场再慢慢看 · 只读本地记录</span>
+      <button id="encRefresh" class="mini-btn" title="重新扫描场次列表（官方插件记录了新战斗、或换了数据目录）">刷新</button>
+    </div>
+    <input id="encSearch" placeholder="搜首领名 / 关卡…">
+    <div id="encList"></div>
+    <div id="dataInfo" class="data-info" hidden></div>
+  </aside>
+  <main>
+    <div id="placeholder">正在准备…</div>
+
+    <div id="loading" hidden>
+      <div class="ld-box">
+        <div class="ld-title" id="ldTitle">正在读取记录文件</div>
+        <div class="ld-barline">
+          <div class="barwrap" id="barWrap"><div id="barFill"></div></div>
+          <div class="ld-pct" id="ldPct">0%</div>
+        </div>
+        <div class="ld-detail" id="ldDetail"></div>
+        <div class="ld-hint" id="ldHint">解析结果会自动缓存，同一份记录只需要解析一次，之后再打开秒开。</div>
+        <button class="btn" id="retryBtn" hidden>重新解析</button>
+      </div>
+    </div>
+
+    <div id="content" hidden>
+      <div id="head">
+        <div>
+          <div class="h1" id="headTitle"></div>
+          <div class="h2" id="headSub"></div>
+        </div>
+        <div class="hd-right">
+          <button class="btn" id="btnHelp" title="使用说明">使用说明</button>
+          <div class="uizoom" title="界面缩放">
+            <button id="uiMinus" title="缩小界面">A−</button>
+            <span id="uiPct">100%</span>
+            <button id="uiPlus" title="放大界面">A＋</button>
+          </div>
+          <button class="btn" id="btnExit" title="关闭本地服务（之后可以关掉这个页面）">退出工具</button>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="tabs">
+          <button id="tabTl" class="on">时间轴</button>
+          <button id="tabList">顺序列表</button>
+        </div>
+        <div class="skillpick" id="skillPick">
+          <svg class="sp-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
+          <input id="skillFilter" autocomplete="off" spellcheck="false" placeholder="筛选技能（如 冲锋）" aria-label="筛选技能">
+          <button class="sp-clear" id="skillClear" type="button" title="清除筛选" hidden>×</button>
+          <div id="skillMenu" hidden></div>
+        </div>
+        <span id="statLine"></span>
+      </div>
+      <div id="chips"></div>
+      <div id="tlTool" class="tl-toolbar">
+        <span class="lbl">时间轴缩放</span>
+        <button id="tlZoomOut" title="缩小时间轴">−</button>
+        <input id="tlZoomRange" type="range" min="1" max="40" step="0.5" value="1">
+        <button id="tlZoomIn" title="放大时间轴">＋</button>
+        <button id="tlFit" class="wide" title="回到适应窗口宽度">适应宽度</button>
+        <span id="tlZoomPct">1×</span>
+        <span class="hint">Ctrl + 滚轮缩放 · 滚轮左右移动 · 点上方全貌条可快速跳到某段</span>
+      </div>
+      <div id="tlMiniWrap"><canvas id="tlMini" title="整场全貌，点击或拖动跳转"></canvas></div>
+      <div id="tlWrap">
+        <div id="tlLeft"><div id="tlCorner">玩家 \ 时间</div><div id="tlNames"></div></div>
+        <div id="tlRight"><div id="tlSpace"><canvas id="tl"></canvas></div></div>
+        <div id="tip" hidden></div>
+      </div>
+      <div id="listWrap" hidden></div>
+    </div>
+  </main>
+</div>
+<div id="detail" hidden></div>
+<div id="helpMask" hidden>
+  <div class="help-card">
+    <h3>战技回放 · 使用说明</h3>
+    <ul>
+      <li><b>打开就会自动显示最近一场战斗</b>；也可以在左边换别的场次。</li>
+      <li><b>时间轴</b>：每人一行，每个图标就是一次技能施放。鼠标放上去看时间、技能、暴击次数；<b>点一下图标</b>看这一次施放的详情（伤害、暴击率、当时身上有哪些 Buff）。</li>
+      <li><b>顺序列表</b>：按时间从早到晚列出所有施放，点任意一行也能打开详情。</li>
+      <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点人名可以隐藏 / 显示某个人。</li>
+      <li>看完点右上角<b>「退出工具」</b>关闭后台；下次双击桌面上的「战技回放」图标即可。</li>
+    </ul>
+    <div class="hc-foot">第一次用：先打开一次官方 LOA METER 中文版并打完至少一场战斗，本工具会自动找它的战斗记录。如果左边提示找不到，点「重新检测」即可。</div>
+    <button class="btn hc-close" id="helpClose">知道了</button>
+    <div style="clear:both"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var COLORS = ['#58a6ff', '#3fb950', '#d29922', '#bc8cff', '#f85149', '#39c5cf', '#e3b341', '#db61a2', '#7ee787', '#ff9b72'];
+
+  var S = {
+    encs: [], skills: {}, icons: {}, classes: {},
+    cur: null, run: null,
+    view: 'tl',
+    hidden: {},
+    q: '',
+    loadId: 0,
+    layout: null,
+    order: [],
+    orderShown: 0,
+    failedRun: null,
+    progPrev: null,
+    progRate: 0,
+    tlZoom: 1,
+    shownList: [],
+    uiScale: 1,
+    tlGeo: null,
+    imgCache: {},
+    tlRaf: 0,
+    miniDrag: false,
+    sel: null,
+    dataRoot: '',
+    dataError: null,
+    smOpen: false,
+    smAct: -1
+  };
+
+  // ---------- 小工具 ----------
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function fmtDur(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + pad2(s % 60); }
+  function fmtInt(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function fmtT(ms) {
+    if (ms < 0) ms = 0;
+    var s = ms / 1000, m = Math.floor(s / 60), r = s - m * 60;
+    return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
+  }
+  function skillName(id) { return S.skills[String(id)] || ('#' + id); }
+  function hasSkillName(id) { return !!S.skills[String(id)]; }
+  function iconUrl(id) {
+    var f = S.icons[String(id)];
+    return f ? '/icons/skills/' + encodeURIComponent(f) : '';
+  }
+  // 技能小图标：有图标显示图标，没图标显示带编号的灰块
+  function skillBadge(id, cls) {
+    var url = iconUrl(id);
+    var extra = cls ? ' ' + cls : '';
+    if (url) return '<img class="sicon' + extra + '" src="' + url + '" alt="" draggable="false">';
+    return '<span class="sicon fallback' + extra + '" title="未知技能 #' + esc(String(id)) + '">' + esc(String(id).slice(-3)) + '</span>';
+  }
+  function fitText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    var t = text;
+    while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    return t + '…';
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function fmtDmg(n) {
+    n = Number(n) || 0;
+    if (n >= 1e8) return (n / 1e8).toFixed(2) + ' 亿';
+    if (n >= 1e4) return (n / 1e4).toFixed(1) + ' 万';
+    return fmtInt(n);
+  }
+  function buffCatLabel(cat) {
+    return ({
+      classskill: '职业技能', supportbuff: '辅助增益', identity: '特性', class: '职业',
+      arkpassive: '方舟被动', ability: '刻印/能力', arkgrid: '方舟网格', battleitem: '战斗道具',
+      cook: '料理', pet: '宠物', bracelet: '手镯', set: '套装', elixir: '灵药',
+      special: '特殊', etc: '其他'
+    })[cat] || (cat || '状态');
+  }
+
+  // ---------- 场次列表 ----------
+  function renderEncList(keepScroll) {
+    var box = $('encList');
+    var keepTop = keepScroll ? box.scrollTop : 0;
+    var q = $('encSearch').value.trim().toLowerCase();
+    var list = S.encs.filter(function (e) {
+      return !q || (e.boss + ' ' + e.gate).toLowerCase().indexOf(q) >= 0;
+    });
+    if (S.dataError) {
+      box.innerHTML = '<div class="help">' +
+        '<div class="ht">还没找到战斗记录</div>' +
+        '<div class="hp">这个工具不产生数据，它读取的是官方 <b>LOA METER 中文版</b> 插件记录下来的战斗记录。</div>' +
+        '<ol class="hs">' +
+        '<li>先打开并运行一次官方 LOA METER 中文版（悬浮窗能看到伤害统计即可）</li>' +
+        '<li>打过至少一场有记录的战斗（副本 / 训练场都可以）</li>' +
+        '<li>回到这里点下面的「重新检测」</li>' +
+        '</ol>' +
+        '<button class="btn" id="recheckBtn">重新检测</button>' +
+        (S.dataRoot ? '<div class="hpath">当前识别到的数据目录：' + esc(S.dataRoot) + '</div>' : '') +
+        '</div>';
+      return;
+    }
+    if (!list.length) { box.innerHTML = '<div class="none">没找到场次</div>'; return; }
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      var d = new Date(e.start);
+      var date = (d.getMonth() + 1) + '-' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      html += '<div class="enc' + (S.cur && S.cur.id === e.id ? ' on' : '') + '" data-id="' + e.id + '">' +
+        '<div class="e1"><span class="et">' + date + '</span><span class="eb">' + esc(e.boss || '（未知首领）') + '</span>' +
+        (e.cached ? '<span class="dot" title="已解析过">●</span>' : '') + '</div>' +
+        '<div class="e2">' + (e.gate ? esc(e.gate) + ' · ' : '') + fmtDur(e.dur) + ' · ' + e.rowCount + ' 人</div>' +
+        '</div>';
+    }
+    box.innerHTML = html;
+    if (keepTop) box.scrollTop = keepTop;
+  }
+
+  function syncListSel() {
+    var box = $('rowsBox');
+    if (!box || !S.order) return;
+    var rows = box.children;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var idx = Number(r.getAttribute('data-i'));
+      var it = S.order[idx];
+      var on = !!(S.sel && it && it.c === S.sel.c);
+      if (on) r.classList.add('sel'); else r.classList.remove('sel');
+    }
+  }
+
+  function closeDetail(skipPaint) {
+    S.sel = null;
+    var panel = $('detail');
+    if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+    syncListSel();
+    if (!skipPaint) requestPaint();
+  }
+
+  function openDetail(p, c) {
+    if (!p || !c) return;
+    var enc = S.cur, run = S.run;
+    if (!enc || !run) return;
+    S.sel = { p: p, c: c };
+    var sid = String(c[1]);
+    var hits = c[2] || 0, crits = c[3] || 0, dmg = c[4] || 0, maxHit = c[5] || 0;
+    var back = c[6] || 0, headHit = c[7] || 0, stagger = c[8] || 0;
+    var rate = hits ? crits / hits : 0;
+
+    var src = p.src || p;
+    var fullK = src.k || p.k || [];
+    var nth = 0, total = 0;
+    for (var i = 0; i < fullK.length; i++) {
+      var k = fullK[i];
+      if (k[0] < enc.start || k[0] > enc.end) continue;
+      if (k[1] === c[1]) { total++; if (k[0] <= c[0]) nth++; }
+    }
+
+    // 这次施放时，该玩家身上生效的状态
+    var active = {}, order = [];
+    var spans = p.spans || src.spans || [];
+    for (var j = 0; j < spans.length; j++) {
+      var sp = spans[j];
+      if (sp[1] <= c[0] && (sp[2] === 0 || sp[2] >= c[0])) {
+        var bid = String(sp[0]);
+        if (!active[bid]) { active[bid] = (run.buffs && run.buffs[bid]) || null; order.push(bid); }
+      }
+    }
+    var g0 = [], g1 = [];
+    for (var q = 0; q < order.length; q++) {
+      var id = order[q], info = active[id];
+      if (!info) continue;
+      var ent = { id: id, name: info[0], icon: info[1], cat: info[2] };
+      if (ent.cat === 'classskill' || ent.cat === 'supportbuff' || ent.cat === 'identity' || ent.cat === 'class') g0.push(ent);
+      else g1.push(ent);
+    }
+    function cmpb(a, b) { return String(a.name).localeCompare(String(b.name), 'zh-CN'); }
+    g0.sort(cmpb); g1.sort(cmpb);
+    function chipHtml(e) {
+      var fb = '<span class="bfb' + (e.icon ? '' : ' solo') + '">' + esc(String(e.name).slice(0, 1)) + '</span>';
+      var img = e.icon ? '<img src="/icons/skills/' + encodeURIComponent(e.icon) + '" alt="" draggable="false">' : '';
+      return '<span class="bchip' + (e.cat === 'debuff' ? ' debuff' : '') + '" title="' + esc(e.name) + ' · ' + esc(buffCatLabel(e.cat)) + '">' + img + fb + '<span class="bn">' + esc(e.name) + '</span></span>';
+    }
+    var buffHtml = '';
+    if (!g0.length && !g1.length) {
+      buffHtml = '<div class="d-note">这次施放时没有记录到带名称的增益状态（少数被动/光环不在状态事件里）。</div>';
+    } else {
+      if (g0.length) buffHtml += '<div class="bgroup"><div class="bt">职业 / 队伍 / 特性增益</div><div class="bchips">' + g0.map(chipHtml).join('') + '</div></div>';
+      if (g1.length) buffHtml += '<div class="bgroup"><div class="bt">' + (g0.length ? '其他增益 / 被动 / 消耗品' : '覆盖的状态') + '</div><div class="bchips">' + g1.map(chipHtml).join('') + '</div></div>';
+    }
+
+    var head = '<div class="d-head">' + skillBadge(sid, 'd-icon') +
+      '<div class="d-tit"><div class="d-name">' + esc(skillName(sid)) + '</div>' +
+      '<div class="d-sub">' + esc(p.name) + ' · ' + fmtT(c[0] - enc.start) +
+      (total > 1 ? ' · 本场第 ' + nth + ' / ' + total + ' 次施放' : '') + ' · 单次施放</div></div>' +
+      '<button class="d-close" title="关闭（Esc）">×</button></div>';
+
+    var stats;
+    if (!hits) {
+      stats = '<div class="stats"><div class="stat crit"><div class="k">暴击率</div>' +
+        '<div class="v" style="font-size:13.5px;color:#8294aa;font-weight:500">本次施放没有命中记录</div></div></div>' +
+        '<div class="d-note" style="margin-top:8px">这次施放没有关联到伤害事件：可能是纯增益技能，或伤害由召唤物 / 延迟效果结算。</div>';
+    } else {
+      stats = '<div class="stats">' +
+        '<div class="stat crit"><div class="k">暴击率</div><div class="v">' + (rate * 100).toFixed(1) + '%<small>' + crits + ' / ' + hits + ' 次命中暴击</small></div>' +
+        '<div class="critbar"><i style="width:' + Math.round(rate * 100) + '%"></i></div></div>' +
+        '<div class="stat"><div class="k">命中次数</div><div class="v">' + fmtInt(hits) + '<small>次</small></div></div>' +
+        '<div class="stat" title="' + fmtInt(dmg) + '"><div class="k">本次总伤害</div><div class="v">' + fmtDmg(dmg) + '</div></div>' +
+        '<div class="stat" title="' + fmtInt(maxHit) + '"><div class="k">最高单次伤害</div><div class="v">' + fmtDmg(maxHit) + '</div></div>' +
+        '<div class="stat"><div class="k">硬直</div><div class="v">' + fmtInt(stagger) + '</div></div>' +
+        '<div class="stat"><div class="k">背击</div><div class="v">' + fmtInt(back) + '<small>次</small></div></div>' +
+        '<div class="stat"><div class="k">头击 / 正面</div><div class="v">' + fmtInt(headHit) + '<small>次</small></div></div>' +
+        '</div>';
+    }
+
+    var body = '<div class="d-body">' +
+      '<div class="d-sec">伤害与暴击<span class="cnt">' + (hits ? hits + ' 次命中' : '无命中') + '</span></div>' + stats +
+      '<div class="d-sec">施放时覆盖的 Buff<span class="cnt">' + (g0.length + g1.length) + ' 个</span></div>' + buffHtml +
+      '<div class="d-foot">只统计这一次施放（不是整场同种技能汇总）。Buff 来自记录文件里该玩家当时处于生效期的状态；没有正式名称的被动/光环不会列出。<br>按 ← / → 切换该玩家本次战斗的上一次 / 下一次施放，Esc 关闭。</div>' +
+      '</div>';
+
+    var panel = $('detail');
+    panel.innerHTML = head + body;
+    panel.hidden = false;
+    var imgs = panel.querySelectorAll('.bchip img');
+    for (var ii = 0; ii < imgs.length; ii++) {
+      imgs[ii].addEventListener('error', function () { this.classList.add('err'); });
+    }
+    syncListSel();
+    requestPaint();
+  }
+
+  // 键盘 ← / → 在同一位玩家本场（且符合技能筛选）的施放间前后切换
+  function revealCast(p, c) {
+    var g = S.tlGeo;
+    if (!g || S.view !== 'tl') return;
+    var right = $('tlRight'), vw = right.clientWidth;
+    var x = TL_PAD + (c[0] - g.enc.start) / g.span * g.plotW;
+    var root = p.src || p;
+    var row = S.shownList.indexOf(root) >= 0 ? S.shownList.indexOf(root) : S.shownList.indexOf(p);
+    if (row >= 0) {
+      var wrap = $('tlWrap');
+      var y = TL_TOP + row * TL_ROW;
+      if (y - TL_ROW < wrap.scrollTop + TL_TOP) wrap.scrollTop = Math.max(0, y - TL_ROW);
+      else if (y + TL_ROW * 2 > wrap.scrollTop + wrap.clientHeight) wrap.scrollTop = y + TL_ROW * 2 - wrap.clientHeight;
+    }
+    var margin = 64;
+    var visRight = Math.max(140, vw - 400); // 右侧详情面板会盖住这一段
+    if (x < right.scrollLeft + margin) right.scrollLeft = Math.max(0, x - margin);
+    else if (x > right.scrollLeft + visRight - margin) right.scrollLeft = Math.min(right.scrollWidth - vw, x - visRight + margin);
+  }
+  function stepSel(dir) {
+    if (!S.sel || !S.cur) return;
+    var enc = S.cur;
+    var p = S.sel.p, src = p.src || p;
+    var q = S.q.trim().toLowerCase();
+    var arr = [];
+    var all = src.k || [];
+    for (var i = 0; i < all.length; i++) {
+      var c = all[i];
+      if (c[0] < enc.start || c[0] > enc.end) continue;
+      if (q && skillName(c[1]).toLowerCase().indexOf(q) < 0) continue;
+      arr.push(c);
+    }
+    var at = arr.indexOf(S.sel.c);
+    var nx = arr[at + dir];
+    if (!nx) return;
+    openDetail(p, nx);
+    revealCast(p, nx);
+  }
+
+  // ---------- 加载一场 ----------
+  function setLoading(o) {
+    $('placeholder').hidden = true;
+    $('content').hidden = true;
+    $('loading').hidden = false;
+    $('ldTitle').textContent = o.title || '';
+    var pct = Math.max(0, Math.min(100, Math.round(o.pct || 0)));
+    $('barFill').style.width = pct + '%';
+    $('ldPct').textContent = pct + '%';
+    $('ldDetail').textContent = o.detail || '';
+    $('ldDetail').className = 'ld-detail' + (o.error ? ' err' : '');
+    $('barWrap').style.visibility = o.error ? 'hidden' : 'visible';
+    $('ldPct').style.visibility = o.error ? 'hidden' : 'visible';
+    $('ldHint').style.display = o.error ? 'none' : '';
+    $('retryBtn').hidden = !o.error;
+  }
+
+  function renderProgress(s) {
+    var totalMB = (s.totalBytes || 0) / 1048576;
+    var readMB = (s.readBytes || 0) / 1048576;
+    var el = Math.max(0, (Date.now() - (s.startedAt || Date.now())) / 1000);
+    var title = '正在读取记录文件';
+    var detail = '';
+
+    // 用相邻两次轮询的增量估算速度（比总耗时平均准）
+    var now = Date.now();
+    if (S.progPrev && s.readBytes >= S.progPrev.bytes) {
+      var dt = (now - S.progPrev.t) / 1000;
+      if (dt > 0.1) {
+        var inst = (s.readBytes - S.progPrev.bytes) / dt;
+        if (inst > 0) S.progRate = S.progRate ? (S.progRate * 0.55 + inst * 0.45) : inst;
+      }
+    }
+    S.progPrev = { t: now, bytes: s.readBytes || 0 };
+
+    if (s.phase === 'building') {
+      title = '正在整理数据…';
+      detail = '已找到 ' + fmtInt(s.castsFound || 0) + ' 次施放，正在按玩家归类…';
+    } else {
+      detail = '已读取 ' + readMB.toFixed(0) + ' / ' + totalMB.toFixed(0) + ' MB · 已找到 ' + fmtInt(s.castsFound || 0) + ' 次施放 · 用时 ' + el.toFixed(1) + ' 秒';
+      if (S.progRate && s.readBytes > 0) {
+        var remain = (s.totalBytes - s.readBytes) / S.progRate;
+        if (remain > 0.4 && remain < 60) detail += '，预计还要 ' + Math.ceil(remain) + ' 秒';
+      }
+    }
+    setLoading({ title: title, pct: s.percent || 0, detail: detail });
+  }
+
+  function openEnc(enc) {
+    S.cur = enc;
+    closeDetail(true);
+    try { history.replaceState(null, '', '?enc=' + enc.id); } catch (e) {}
+    S.hidden = {};
+    S.q = '';
+    S.failedRun = null;
+    S.tlZoom = defaultZoomFor(enc);
+    S.resetTlScroll = true;
+    if ($('tlZoomRange')) $('tlZoomRange').value = S.tlZoom;
+    syncTlZoomLabel();
+    $('skillFilter').value = '';
+    $('skillClear').hidden = true;
+    closeSkillMenu();
+    renderEncList(true);
+    renderHead();
+
+    if (S.run && S.run.runId === enc.runId) { S.loadId++; finishOpen(); return; }
+    loadRun(enc.runId, false);
+  }
+
+  async function loadRun(runId, retry) {
+    var myId = ++S.loadId;
+    S.progPrev = null;
+    S.progRate = 0;
+    setLoading({ title: '正在读取记录文件', pct: 0, detail: '准备读取…' });
+    try {
+      var first = true;
+      for (;;) {
+        var r = await fetch('/api/run/' + runId + (retry && first ? '?retry=1' : ''));
+        first = false;
+        if (myId !== S.loadId) return;
+        if (r.status === 200) {
+          var j = await r.json();
+          j.runId = runId;
+          S.run = j;
+          break;
+        }
+        if (r.status === 202) {
+          var s = await r.json();
+          if (myId !== S.loadId) return;
+          if (s.phase === 'error') throw new Error(s.error || '解析失败');
+          renderProgress(s);
+          await sleep(250);
+          continue;
+        }
+        throw new Error('服务器返回 ' + r.status);
+      }
+      finishOpen();
+    } catch (err) {
+      if (myId !== S.loadId) return;
+      S.failedRun = runId;
+      setLoading({ title: '解析失败', error: true, detail: (err && err.message) || String(err) });
+    }
+  }
+
+  function renderHead() {
+    var e = S.cur;
+    if (!e) return;
+    var d = new Date(e.start);
+    var when = (d.getMonth() + 1) + '-' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    $('headTitle').innerHTML = esc(e.boss || '（未知首领）') + (e.gate ? '<span class="gate">' + esc(e.gate) + '</span>' : '');
+    $('headSub').textContent = when + ' 开始 · 时长 ' + fmtDur(e.dur) + ' · ' + e.rowCount + ' 人';
+  }
+
+  function finishOpen() {
+    $('placeholder').hidden = true;
+    $('loading').hidden = true;
+    $('content').hidden = false;
+    if (S.smOpen) renderSkillMenu();
+    draw();
+  }
+
+  // ---------- 组装视图数据 ----------
+  function buildView() {
+    var enc = S.cur, run = S.run;
+    var q = S.q.trim().toLowerCase();
+    var out = [];
+    var ps = run.players || [];
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      var inWin = [];
+      for (var j = 0; j < p.k.length; j++) {
+        var c = p.k[j];
+        if (c[0] >= enc.start && c[0] <= enc.end) inWin.push(c);
+      }
+      if (!inWin.length) continue;
+      var match = inWin;
+      if (q) {
+        match = [];
+        for (var z = 0; z < inWin.length; z++) {
+          if (skillName(inWin[z][1]).toLowerCase().indexOf(q) >= 0) match.push(inWin[z]);
+        }
+      }
+      out.push({ name: p.name, classId: p.classId, color: COLORS[i % COLORS.length], total: inWin.length, k: match, spans: p.spans || [], src: p });
+    }
+    out.sort(function (a, b) { return b.total - a.total; });
+    return out;
+  }
+
+  function renderChips(view) {
+    var html = '';
+    for (var i = 0; i < view.length; i++) {
+      var p = view[i];
+      var ci = (p.classId != null && S.classes[String(p.classId)])
+        ? '<img class="cicon" src="/icons/classes/' + p.classId + '.png" alt="">'
+        : '<i style="background:' + p.color + '"></i>';
+      html += '<button class="chip' + (S.hidden[p.name] ? ' off' : '') + '" data-n="' + esc(p.name) + '" style="--c:' + p.color + '" title="点一下隐藏/显示">' +
+        ci + esc(p.name) + '<b>' + p.k.length + (p.k.length !== p.total ? '/' + p.total : '') + '</b></button>';
+    }
+    $('chips').innerHTML = html;
+  }
+
+  // ---------- 时间轴 ----------
+  var TL_TOP = 40, TL_ROW = 58, TL_PAD = 18, TL_ICON = 42;
+  var TL_MAXZOOM = 40;
+
+  function rrPath(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // 默认缩放：让可视宽度大约容纳 20 秒，这样一打开就能看清图标
+  function defaultZoomFor(enc) {
+    var span = Math.max(1000, (enc.end || 0) - (enc.start || 0));
+    var z = Math.round(span / 20000 * 2) / 2;
+    return Math.max(1, Math.min(TL_MAXZOOM, z));
+  }
+  function fmtClock(ms) {
+    if (ms < 0) ms = 0;
+    var s = Math.round(ms / 1000), m = Math.floor(s / 60);
+    return m + ':' + pad2(s % 60);
+  }
+
+  function iconImg(id) {
+    var f = S.icons[String(id)];
+    if (!f) return null;
+    var key = String(id);
+    var im = S.imgCache[key];
+    if (im) return im;
+    im = new Image();
+    im._ok = false;
+    im.onload = function () { im._ok = true; requestPaint(); };
+    im.src = '/icons/skills/' + encodeURIComponent(f);
+    S.imgCache[key] = im;
+    return im;
+  }
+
+  function requestPaint() {
+    if (S.tlRaf) return;
+    S.tlRaf = requestAnimationFrame(function () {
+      S.tlRaf = 0;
+      if (S.view === 'tl' && S.tlGeo) paintTimeline();
+    });
+  }
+
+  function syncTlZoomLabel() {
+    var pct = $('tlZoomPct');
+    if (!pct) return;
+    var z = S.tlZoom;
+    pct.textContent = (Math.abs(z - Math.round(z)) < 0.05 ? Math.round(z) : z.toFixed(1)) + '×';
+  }
+
+  function drawTimeline(list) {
+    var right = $('tlRight'), space = $('tlSpace'), cv = $('tl');
+    var enc = S.cur;
+    var vw = Math.max(200, right.clientWidth);
+    var fitW = Math.max(320, vw - TL_PAD * 2);
+    var plotW = fitW * S.tlZoom;
+    var W = plotW + TL_PAD * 2;
+    var H = TL_TOP + Math.max(1, list.length) * TL_ROW + 12;
+    S.tlGeo = {
+      list: list, enc: enc, vw: vw, fitW: fitW, plotW: plotW, W: W, H: H,
+      span: Math.max(1, enc.end - enc.start)
+    };
+
+    // 左侧玩家名（与画布行高对齐）
+    var nh = '';
+    for (var i = 0; i < list.length; i++) {
+      var pn = list[i];
+      nh += '<div class="tl-name" style="--c:' + pn.color + ';height:' + TL_ROW + 'px" title="' + esc(pn.name) + '">' +
+        '<i class="pbar"></i><span class="pn">' + esc(pn.name) + '</span></div>';
+    }
+    $('tlNames').innerHTML = nh || '<div class="tl-empty">没有可显示的玩家</div>';
+
+    space.style.width = W + 'px';
+    space.style.height = H + 'px';
+    cv.style.width = vw + 'px';
+    cv.style.height = H + 'px';
+
+    if (S.resetTlScroll) { S.resetTlScroll = false; right.scrollLeft = 0; }
+    else right.scrollLeft = Math.min(right.scrollLeft, Math.max(0, W - vw));
+
+    paintTimeline();
+    drawMini();
+  }
+
+  function paintTimeline() {
+    var g = S.tlGeo;
+    if (!g) return;
+    var right = $('tlRight'), cv = $('tl');
+    var vw = g.vw, H = g.H;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var bwd = Math.round(vw * dpr), bht = Math.round(H * dpr);
+    if (cv.width !== bwd || cv.height !== bht) { cv.width = bwd; cv.height = bht; }
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, H);
+    ctx.fillStyle = '#0c1118';
+    ctx.fillRect(0, 0, vw, H);
+
+    var scroll = right.scrollLeft;
+    var enc = g.enc, span = g.span, plotW = g.plotW;
+    function X(t) { return TL_PAD + (t - enc.start) / span * plotW - scroll; }
+
+    // 行底色（斑马纹）
+    for (var r0 = 0; r0 < g.list.length; r0++) {
+      if (r0 % 2) { ctx.fillStyle = 'rgba(255,255,255,.022)'; ctx.fillRect(0, TL_TOP + r0 * TL_ROW, vw, TL_ROW); }
+    }
+
+    // 表头底色
+    ctx.fillStyle = '#0b0f15';
+    ctx.fillRect(0, 0, vw, TL_TOP);
+    ctx.fillStyle = 'rgba(255,255,255,.06)';
+    ctx.fillRect(0, TL_TOP - 1, vw, 1);
+
+    // 时间刻度：按像素密度挑步长，保证标签间距 >= 96px
+    var pps = plotW / (span / 1000);
+    var steps = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600, 1200];
+    var stepSec = steps[steps.length - 1];
+    for (var si = 0; si < steps.length; si++) {
+      if (steps[si] * pps >= 96) { stepSec = steps[si]; break; }
+    }
+    var step = stepSec * 1000;
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    var tMin = enc.start + Math.max(0, scroll - TL_PAD) / plotW * span;
+    var tMax = enc.start + Math.min(plotW, scroll + vw - TL_PAD) / plotW * span;
+    for (var t = Math.ceil(tMin / step) * step; t <= tMax + 1; t += step) {
+      var gx = X(t);
+      if (gx < -2 || gx > vw + 2) continue;
+      ctx.strokeStyle = 'rgba(255,255,255,.06)';
+      ctx.beginPath(); ctx.moveTo(gx, TL_TOP); ctx.lineTo(gx, H - 6); ctx.stroke();
+      if (gx > 36 && gx < vw - 36) {
+        ctx.fillStyle = '#8b9bb0';
+        ctx.fillText(fmtClock(t - enc.start), gx, 22);
+      }
+    }
+
+    // 缩得太小时图标会叠成一团：退化成细色条（看全貌用），放大后自动变成技能图标
+    var visStart = enc.start + Math.max(0, scroll - TL_PAD - TL_ICON) / plotW * span;
+    var visEnd = enc.start + Math.min(span, scroll + vw - TL_PAD + TL_ICON) / plotW * span;
+    if (pps < 30) {
+      var bwidth = 3;
+      for (var r2 = 0; r2 < g.list.length; r2++) {
+        var p2 = g.list[r2], k2 = p2.k;
+        var y2 = TL_TOP + r2 * TL_ROW;
+        ctx.fillStyle = p2.color;
+        ctx.globalAlpha = 0.82;
+        var a = 0, b = k2.length;
+        while (a < b) { var md = (a + b) >> 1; if (k2[md][0] < visStart) a = md + 1; else b = md; }
+        for (var j2 = a; j2 < k2.length; j2++) {
+          if (k2[j2][0] > visEnd) break;
+          var bx2 = X(k2[j2][0]);
+          ctx.fillRect(bx2 - bwidth / 2, y2 + 13, bwidth, TL_ROW - 26);
+        }
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    // 技能图标
+    var ICON = TL_ICON, half = ICON / 2;
+    for (var r = 0; r < g.list.length; r++) {
+      var p = g.list[r], ks = p.k;
+      if (!ks.length) continue;
+      var iy = TL_TOP + r * TL_ROW + (TL_ROW - ICON) / 2;
+      // 二分找第一个进入视口的时间点
+      var lo = 0, hi = ks.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (ks[mid][0] < visStart) lo = mid + 1; else hi = mid;
+      }
+      for (var j = lo; j < ks.length; j++) {
+        var c = ks[j];
+        if (c[0] > visEnd) break;
+        var cx = X(c[0]);
+        if (cx < -ICON || cx > vw + ICON) continue;
+        var left = cx - half;
+        var img = iconImg(c[1]);
+        rrPath(ctx, left, iy, ICON, ICON, 7);
+        ctx.fillStyle = '#141d29';
+        ctx.fill();
+        if (img && img._ok) {
+          ctx.save();
+          rrPath(ctx, left, iy, ICON, ICON, 7);
+          ctx.clip();
+          ctx.drawImage(img, left, iy, ICON, ICON);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = '#7b8da4';
+          ctx.font = '600 12px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(c[1]).slice(-4), cx, iy + half + 1);
+          ctx.textBaseline = 'alphabetic';
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,.17)';
+        ctx.lineWidth = 1;
+        rrPath(ctx, left + 0.5, iy + 0.5, ICON - 1, ICON - 1, 6.5);
+        ctx.stroke();
+        if (S.sel && S.sel.c === c) {
+          ctx.save();
+          rrPath(ctx, left - 2, iy - 2, ICON + 4, ICON + 4, 9);
+          ctx.strokeStyle = '#58a6ff';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  function drawMini() {
+    var g = S.tlGeo;
+    if (!g) return;
+    var right = $('tlRight'), cv = $('tlMini');
+    var w = cv.clientWidth;
+    if (!w) return;
+    var rows = g.list.length;
+    var h = Math.max(18, rows * 5 + 10);
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.style.height = h + 'px';
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0e141c';
+    rrPath(ctx, 0.5, 0.5, w - 1, h - 1, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var span = g.span, enc = g.enc, innerW = Math.max(1, w - 6);
+    var buckets = Math.max(40, Math.min(240, Math.floor(innerW / 3)));
+    var bwid = innerW / buckets;
+    var counts = new Uint16Array(buckets);
+    for (var r = 0; r < rows; r++) {
+      var p = g.list[r];
+      counts.fill(0);
+      for (var k = 0; k < p.k.length; k++) {
+        var idx = Math.floor((p.k[k][0] - enc.start) / span * buckets);
+        if (idx >= 0 && idx < buckets) counts[idx]++;
+      }
+      var y = 3 + r * 5;
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = 0.72;
+      for (var b = 0; b < buckets; b++) {
+        var n = counts[b];
+        if (!n) continue;
+        var bh = Math.min(4, 1 + Math.log2(n + 1) * 1.4);
+        ctx.fillRect(3 + b * bwid, y + (5 - bh) / 2, Math.max(1, bwid - 0.8), bh);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 当前视口窗口
+    if (g.W > g.vw + 2) {
+      var ix1 = ((right.scrollLeft - TL_PAD) / g.plotW) * innerW + 3;
+      var ix2 = ((right.scrollLeft + g.vw - TL_PAD) / g.plotW) * innerW + 3;
+      ix1 = Math.max(2, Math.min(w - 2, ix1));
+      ix2 = Math.max(2, Math.min(w - 2, ix2));
+      if (ix2 - ix1 < 8) ix2 = Math.min(w - 2, ix1 + 8);
+      ctx.fillStyle = 'rgba(88,166,255,.15)';
+      ctx.fillRect(ix1, 1, ix2 - ix1, h - 2);
+      ctx.strokeStyle = 'rgba(88,166,255,.8)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(ix1, 1, ix2 - ix1, h - 2);
+    }
+  }
+
+  function setTlZoom(newZ, anchorX) {
+    if (!S.tlGeo) return;
+    newZ = Math.max(1, Math.min(TL_MAXZOOM, Math.round(newZ * 2) / 2));
+    if (Math.abs(newZ - S.tlZoom) < 0.001) return;
+    var right = $('tlRight');
+    var g = S.tlGeo;
+    var ax = anchorX == null ? right.clientWidth / 2 : anchorX;
+    var rel = (right.scrollLeft + ax - TL_PAD) / g.plotW;
+    S.tlZoom = newZ;
+    $('tlZoomRange').value = newZ;
+    syncTlZoomLabel();
+    drawTimeline(S.shownList);
+    var ng = S.tlGeo;
+    right.scrollLeft = Math.max(0, Math.min(ng.W - right.clientWidth, rel * ng.plotW + TL_PAD - ax));
+    paintTimeline();
+    drawMini();
+    $('tip').hidden = true;
+  }
+
+  function nearest(list, t) {
+    var lo = 0, hi = list.length - 1;
+    if (hi < 0) return null;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (list[mid][0] < t) lo = mid + 1; else hi = mid;
+    }
+    var best = null, bd = Infinity;
+    for (var z = 0; z < 2; z++) {
+      var idx = lo - z;
+      if (idx < 0 || idx >= list.length) continue;
+      var d = Math.abs(list[idx][0] - t);
+      if (d < bd) { bd = d; best = list[idx]; }
+    }
+    return best;
+  }
+
+  function onMove(ev) {
+    var g = S.tlGeo;
+    if (!g) return;
+    var right = $('tlRight'), tip = $('tip'), cv = $('tl');
+    var rrect = right.getBoundingClientRect();
+    var x = ev.clientX - rrect.left;
+    var y = ev.clientY - rrect.top;
+    var row = Math.floor((y - TL_TOP) / TL_ROW);
+    if (row < 0 || row >= g.list.length) { tip.hidden = true; cv.style.cursor = 'crosshair'; return; }
+    var p = g.list[row];
+    var t = g.enc.start + (x + right.scrollLeft - TL_PAD) / g.plotW * g.span;
+    var c = nearest(p.k, t);
+    if (!c) { tip.hidden = true; cv.style.cursor = 'crosshair'; return; }
+    var cpx = TL_PAD + (c[0] - g.enc.start) / g.span * g.plotW - right.scrollLeft;
+    if (Math.abs(cpx - x) > TL_ICON / 2 + 4) { tip.hidden = true; cv.style.cursor = 'crosshair'; return; }
+    cv.style.cursor = 'pointer';
+
+    var wrap = $('tlWrap');
+    var wr = wrap.getBoundingClientRect();
+    var vy = ev.clientY - wr.top + wrap.scrollTop;
+    tip.innerHTML = '<span class="t">' + fmtT(c[0] - S.cur.start) + '</span>' +
+      skillBadge(c[1]) +
+      '<span class="sname">' + esc(skillName(c[1])) + '</span>' +
+      '<span class="who">' + esc(p.name) + '</span>' +
+      (c[2] > 0 ? '<span class="who">' + c[3] + '/' + c[2] + ' 暴击</span>' : '') +
+      '<span class="clickhint">点击看详情</span>';
+    tip.hidden = false;
+    var tw = tip.offsetWidth;
+    var left = ev.clientX - wr.left + 20;
+    if (left + tw > wrap.clientWidth - 8) left = ev.clientX - wr.left - tw - 16;
+    tip.style.left = Math.max(6, left) + 'px';
+    tip.style.top = Math.max(4, vy - 48) + 'px';
+  }
+
+  // ---------- 顺序列表 ----------
+  var ORDER_BATCH = 220;
+
+  function renderOrder(list) {
+    var rows = [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      for (var j = 0; j < p.k.length; j++) {
+        rows.push({ t: p.k[j][0], name: p.name, sk: p.k[j][1], color: p.color, p: p, c: p.k[j] });
+      }
+    }
+    rows.sort(function (a, b) { return a.t - b.t; });
+    S.order = rows;
+    S.orderShown = 0;
+
+    var lw = $('listWrap');
+    var head = '<div class="orow head"><span class="seq">#</span><span class="ot">时间</span><span class="ow">玩家</span><span class="os">技能</span></div>';
+    lw.innerHTML = head + '<div id="rowsBox"></div><div id="listMore"></div>';
+    lw.scrollTop = 0;
+    if (!rows.length) {
+      $('rowsBox').innerHTML = '<div class="none">没有符合条件的施放</div>';
+      return;
+    }
+    appendOrderBatch(ORDER_BATCH);
+  }
+
+  function appendOrderBatch(n) {
+    var rows = S.order;
+    if (!rows || S.orderShown >= rows.length) return;
+    var start = S.orderShown;
+    var end = Math.min(rows.length, start + n);
+    var html = '';
+    for (var i = start; i < end; i++) {
+      var r = rows[i];
+      html += '<div class="orow clickable" data-i="' + i + '" title="点击查看这次施放的详情">' +
+        '<span class="seq">' + (i + 1) + '</span>' +
+        '<span class="ot">' + fmtT(r.t - S.cur.start) + '</span>' +
+        '<span class="ow" style="--c:' + r.color + '"><i class="pdot"></i><span class="pn">' + esc(r.name) + '</span></span>' +
+        '<span class="os">' + skillBadge(r.sk) + '<span class="sn' + (hasSkillName(r.sk) ? '' : ' unk') + '">' + esc(skillName(r.sk)) + '</span></span>' +
+        '</div>';
+    }
+    $('rowsBox').insertAdjacentHTML('beforeend', html);
+    S.orderShown = end;
+    syncListSel();
+    $('listMore').textContent = end < rows.length
+      ? '已显示 ' + fmtInt(end) + ' / ' + fmtInt(rows.length) + ' 条 · 继续向下滚动加载更多'
+      : '已到末尾 · 共 ' + fmtInt(rows.length) + ' 条';
+  }
+
+  // ---------- 统一重绘 ----------
+  function draw() {
+    if (!S.cur || !S.run) return;
+    var view = buildView();
+    var shown = view.filter(function (p) { return !S.hidden[p.name]; });
+    S.shownList = shown;
+    renderChips(view);
+    $('tlTool').hidden = (S.view !== 'tl');
+    $('tlMiniWrap').hidden = (S.view !== 'tl');
+    $('tlWrap').hidden = (S.view !== 'tl');
+    $('listWrap').hidden = (S.view !== 'list');
+    $('tip').hidden = true;
+    if (S.view === 'tl') drawTimeline(shown);
+    else renderOrder(shown);
+    // 选中的一次施放被筛选掉后关闭详情
+    if (S.sel) {
+      var still = false;
+      for (var si = 0; si < shown.length && !still; si++) {
+        var sk = shown[si].k;
+        for (var sj = 0; sj < sk.length; sj++) if (sk[sj] === S.sel.c) { still = true; break; }
+      }
+      if (!still) closeDetail(true);
+    }
+    var n = 0;
+    for (var i = 0; i < shown.length; i++) n += shown[i].k.length;
+    $('statLine').textContent = '显示 ' + shown.length + ' 人 · ' + fmtInt(n) + ' 次施放';
+  }
+
+  // ---------- 事件绑定 ----------
+  $('encSearch').addEventListener('input', function () { renderEncList(); });
+  $('encList').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#recheckBtn')) {
+      refreshBootstrap().catch(function () {});
+      return;
+    }
+    var el = ev.target.closest ? ev.target.closest('.enc') : null;
+    if (!el) return;
+    var id = Number(el.getAttribute('data-id'));
+    for (var i = 0; i < S.encs.length; i++) {
+      if (S.encs[i].id === id) { openEnc(S.encs[i]); return; }
+    }
+  });
+  $('encRefresh').addEventListener('click', function () {
+    var b = this;
+    b.disabled = true;
+    refreshBootstrap().then(function () {
+      b.textContent = '已刷新';
+    }).catch(function () {
+      b.textContent = '刷新失败';
+    }).then(function () {
+      setTimeout(function () { b.textContent = '刷新'; b.disabled = false; }, 900);
+    });
+  });
+
+  $('tabTl').addEventListener('click', function () {
+    if (S.view === 'tl') return;
+    S.view = 'tl';
+    $('tabTl').classList.add('on');
+    $('tabList').classList.remove('on');
+    draw();
+  });
+  $('tabList').addEventListener('click', function () {
+    if (S.view === 'list') return;
+    S.view = 'list';
+    $('tabList').classList.add('on');
+    $('tabTl').classList.remove('on');
+    draw();
+  });
+
+  var qTimer = null;
+  $('skillFilter').addEventListener('focus', function () {
+    if (!S.smOpen) renderSkillMenu();
+  });
+  $('skillFilter').addEventListener('click', function () {
+    if (!S.smOpen) renderSkillMenu();
+  });
+  $('skillFilter').addEventListener('input', function () {
+    $('skillClear').hidden = !this.value;
+    renderSkillMenu();
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () {
+      S.q = $('skillFilter').value;
+      draw();
+    }, 150);
+  });
+  $('skillFilter').addEventListener('keydown', function (ev) {
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      if (!S.smOpen) renderSkillMenu();
+      stepSkillAct(1);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (S.smOpen) stepSkillAct(-1);
+    } else if (ev.key === 'Enter') {
+      if (S.smOpen) {
+        var ns = skillMenuItems();
+        if (ns.length) {
+          ev.preventDefault();
+          var el = ns[S.smAct >= 0 && S.smAct < ns.length ? S.smAct : 0];
+          chooseSkill(el.getAttribute('data-v') || el.getAttribute('data-k'));
+        }
+      }
+    } else if (ev.key === 'Escape') {
+      if (S.smOpen) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeSkillMenu();
+        this.blur();
+      } else if (this.value) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.value = '';
+        $('skillClear').hidden = true;
+        S.q = '';
+        draw();
+      }
+    }
+  });
+  $('skillClear').addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+  $('skillClear').addEventListener('click', function () {
+    $('skillFilter').value = '';
+    $('skillClear').hidden = true;
+    S.q = '';
+    draw();
+    $('skillFilter').focus();
+    renderSkillMenu();
+  });
+  // 按下菜单项时阻止输入框失焦，保证点击能正常触发
+  $('skillMenu').addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+  $('skillMenu').addEventListener('click', function (ev) {
+    var el = ev.target.closest ? ev.target.closest('.sm-item') : null;
+    if (!el) return;
+    chooseSkill(el.getAttribute('data-v') || el.getAttribute('data-k'));
+  });
+  document.addEventListener('mousedown', function (ev) {
+    if (!S.smOpen) return;
+    if (ev.target.closest && ev.target.closest('#skillPick')) return;
+    closeSkillMenu();
+  });
+
+  $('chips').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('.chip') : null;
+    if (!b) return;
+    var n = b.getAttribute('data-n');
+    if (S.hidden[n]) delete S.hidden[n]; else S.hidden[n] = true;
+    draw();
+  });
+
+  $('tl').addEventListener('mousemove', onMove);
+  $('tl').addEventListener('mouseleave', function () { $('tip').hidden = true; $('tl').style.cursor = 'crosshair'; });
+  $('tl').addEventListener('click', function (ev) {
+    var g = S.tlGeo;
+    if (!g) return;
+    var right = $('tlRight'), rrect = right.getBoundingClientRect();
+    var x = ev.clientX - rrect.left;
+    var y = ev.clientY - rrect.top;
+    var row = Math.floor((y - TL_TOP) / TL_ROW);
+    if (row < 0 || row >= g.list.length) return;
+    var p = g.list[row];
+    var t = g.enc.start + (x + right.scrollLeft - TL_PAD) / g.plotW * g.span;
+    var c = nearest(p.k, t);
+    if (!c) return;
+    var cpx = TL_PAD + (c[0] - g.enc.start) / g.span * g.plotW - right.scrollLeft;
+    if (Math.abs(cpx - x) > TL_ICON / 2 + 4) return;
+    $('tip').hidden = true;
+    openDetail(p, c);
+  });
+
+  $('listWrap').addEventListener('click', function (ev) {
+    var el = ev.target.closest ? ev.target.closest('.orow.clickable') : null;
+    if (!el) return;
+    var idx = Number(el.getAttribute('data-i'));
+    var r = S.order && S.order[idx];
+    if (r && r.p && r.c) openDetail(r.p, r.c);
+  });
+  $('detail').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('.d-close')) closeDetail();
+  });
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!$('helpMask').hidden) { closeHelp(); return; }
+      if (S.sel) { closeDetail(); return; }
+    }
+    if (S.sel && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      var tag = ev.target && ev.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      ev.preventDefault();
+      stepSel(ev.key === 'ArrowRight' ? 1 : -1);
+    }
+  });
+
+  // 时间轴缩放
+  $('tlZoomIn').addEventListener('click', function () { setTlZoom(S.tlZoom * 1.5, null); });
+  $('tlZoomOut').addEventListener('click', function () { setTlZoom(S.tlZoom / 1.5, null); });
+  $('tlFit').addEventListener('click', function () {
+    setTlZoom(1, null);
+    $('tlRight').scrollLeft = 0;
+    $('tlZoomRange').value = 1;
+  });
+  $('tlZoomRange').addEventListener('input', function () {
+    setTlZoom(Math.max(1, Number(this.value)), null);
+  });
+  $('tlRight').addEventListener('wheel', function (ev) {
+    var right = $('tlRight');
+    if (ev.ctrlKey) {
+      ev.preventDefault();
+      var ax = ev.clientX - right.getBoundingClientRect().left;
+      setTlZoom(S.tlZoom * (ev.deltaY < 0 ? 1.25 : 0.8), ax);
+    } else if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+      ev.preventDefault();
+      right.scrollLeft += ev.deltaY;
+    }
+  }, { passive: false });
+
+  // 横向滚动时只重绘可视区域
+  var tlScrollRaf = 0;
+  $('tlRight').addEventListener('scroll', function () {
+    if (S.view !== 'tl') return;
+    if (tlScrollRaf) return;
+    tlScrollRaf = requestAnimationFrame(function () {
+      tlScrollRaf = 0;
+      if (S.view === 'tl' && S.tlGeo) { paintTimeline(); drawMini(); $('tip').hidden = true; }
+    });
+  });
+
+  // 上方全貌条：点击 / 拖动跳转
+  (function () {
+    var mini = $('tlMini');
+    var dragging = false;
+    function jumpTo(clientX) {
+      var g = S.tlGeo;
+      if (!g) return;
+      var rect = mini.getBoundingClientRect();
+      var ratio = Math.max(0, Math.min(1, (clientX - rect.left - 3) / Math.max(1, rect.width - 6)));
+      var right = $('tlRight');
+      right.scrollLeft = Math.max(0, Math.min(g.W - right.clientWidth, ratio * g.plotW + TL_PAD - right.clientWidth / 2));
+    }
+    mini.addEventListener('mousedown', function (ev) { dragging = true; jumpTo(ev.clientX); ev.preventDefault(); });
+    window.addEventListener('mousemove', function (ev) { if (dragging) jumpTo(ev.clientX); });
+    window.addEventListener('mouseup', function () { dragging = false; });
+  })();
+
+  // 界面整体缩放
+  function applyUiScale(s) {
+    s = Math.max(0.8, Math.min(1.6, Math.round(s * 20) / 20));
+    S.uiScale = s;
+    document.body.style.zoom = s;
+    $('uiPct').textContent = Math.round(s * 100) + '%';
+    try { localStorage.setItem('zj_ui_scale', String(s)); } catch (e) {}
+    setTimeout(function () { if (S.cur && S.run) draw(); }, 30);
+  }
+  $('uiMinus').addEventListener('click', function () { applyUiScale(S.uiScale - 0.1); });
+  $('uiPlus').addEventListener('click', function () { applyUiScale(S.uiScale + 0.1); });
+
+  $('listWrap').addEventListener('scroll', function () {
+    if (S.view !== 'list') return;
+    var lw = $('listWrap');
+    if (lw.scrollTop + lw.clientHeight >= lw.scrollHeight - 360) appendOrderBatch(ORDER_BATCH);
+  });
+
+  $('retryBtn').addEventListener('click', function () {
+    if (S.failedRun) loadRun(S.failedRun, true);
+  });
+
+  $('btnExit').addEventListener('click', async function () {
+    try { await fetch('/api/shutdown', { method: 'POST' }); } catch (e) {}
+    S.run = null; S.cur = null;
+    document.body.innerHTML = '<div class="bye">已关闭后台服务，可以直接关掉这个页面。<br>下次使用时，再双击「战技回放」图标即可。</div>';
+  });
+
+  // 使用说明弹层
+  function openHelp() { $('helpMask').hidden = false; }
+  function closeHelp() { $('helpMask').hidden = true; }
+  $('btnHelp').addEventListener('click', openHelp);
+  $('helpClose').addEventListener('click', closeHelp);
+  $('helpMask').addEventListener('click', function (ev) { if (ev.target === this) closeHelp(); });
+
+  window.addEventListener('resize', function () {
+    if (S.cur && S.run && S.view === 'tl') draw();
+  });
+
+  // ---------- 启动 / 刷新场次列表 ----------
+  // ---------- 技能筛选下拉 ----------
+  function skillOptions() {
+    var map = {};
+    if (!S.cur || !S.run) return [];
+    var enc = S.cur, ps = S.run.players || [];
+    for (var i = 0; i < ps.length; i++) {
+      var ks = ps[i].k || [];
+      for (var j = 0; j < ks.length; j++) {
+        var c = ks[j];
+        if (c[0] < enc.start || c[0] > enc.end) continue;
+        var id = String(c[1]);
+        if (!map[id]) map[id] = { id: id, name: skillName(id), n: 0, has: hasSkillName(id) };
+        map[id].n++;
+      }
+    }
+    var arr = [];
+    for (var k in map) arr.push(map[k]);
+    arr.sort(function (a, b) {
+      if (a.has !== b.has) return a.has ? -1 : 1;
+      if (b.n !== a.n) return b.n - a.n;
+      return a.name.localeCompare(b.name, 'zh');
+    });
+    return arr;
+  }
+  function skillMenuItems() {
+    var m = $('skillMenu');
+    return m ? Array.prototype.slice.call(m.querySelectorAll('.sm-item')) : [];
+  }
+  function renderSkillMenu() {
+    var menu = $('skillMenu');
+    if (!menu) return;
+    var input = $('skillFilter');
+    var raw = input.value.trim();
+    var q = raw.toLowerCase();
+    var all = skillOptions();
+    var items = q ? all.filter(function (o) {
+      return o.name.toLowerCase().indexOf(q) >= 0 || ('#' + o.id).indexOf(q) >= 0;
+    }) : all;
+    var html = '';
+    if (q) {
+      html += '<div class="sm-item sm-all" data-k="__all">' +
+        '<span class="sm-ic-all">×</span><span class="sm-name">显示全部技能</span><span class="sm-cnt">清除筛选</span></div>';
+    } else {
+      html += '<div class="sm-head">本场技能 · 共 ' + all.length + ' 种</div>';
+    }
+    if (!items.length) {
+      html += '<div class="sm-empty">没有匹配「' + esc(raw) + '」的技能</div>';
+    } else {
+      for (var i = 0; i < items.length; i++) {
+        var o = items[i];
+        html += '<div class="sm-item" data-v="' + esc(o.name) + '" data-id="' + esc(o.id) + '">' +
+          skillBadge(o.id, 'sm-ic') +
+          '<span class="sm-name' + (o.has ? '' : ' unk') + '">' + esc(o.name) + '</span>' +
+          '<span class="sm-cnt">' + fmtInt(o.n) + ' 次</span></div>';
+      }
+    }
+    menu.innerHTML = html;
+    menu.hidden = false;
+    menu.scrollTop = 0;
+    $('skillPick').classList.add('open');
+    S.smOpen = true;
+    S.smAct = -1;
+  }
+  function closeSkillMenu() {
+    S.smOpen = false;
+    S.smAct = -1;
+    $('skillMenu').hidden = true;
+    $('skillPick').classList.remove('open');
+  }
+  function stepSkillAct(dir) {
+    var ns = skillMenuItems();
+    if (!ns.length) return;
+    if (S.smAct < 0) S.smAct = dir > 0 ? 0 : ns.length - 1;
+    else S.smAct = (S.smAct + dir + ns.length) % ns.length;
+    for (var i = 0; i < ns.length; i++) ns[i].classList.toggle('act', i === S.smAct);
+    if (ns[S.smAct].scrollIntoView) ns[S.smAct].scrollIntoView({ block: 'nearest' });
+  }
+  function chooseSkill(v) {
+    var input = $('skillFilter');
+    input.value = (!v || v === '__all') ? '' : v;
+    $('skillClear').hidden = !input.value;
+    S.q = input.value;
+    closeSkillMenu();
+    draw();
+    input.blur();
+  }
+
+  function updateDataInfo() {
+    var el = $('dataInfo');
+    if (!el) return;
+    if (!S.dataRoot) { el.hidden = true; return; }
+    var parts = String(S.dataRoot).split(/[\\/]+/).filter(Boolean);
+    var tail = parts.length >= 2 ? parts[parts.length - 2] + '\\' + parts[parts.length - 1] : S.dataRoot;
+    el.hidden = false;
+    el.innerHTML = '<span class="di-k">数据</span><span class="di-v" title="' + esc(S.dataRoot) + '">' + esc(tail) + '</span>';
+  }
+  var refreshing = false;
+  async function refreshBootstrap() {
+    if (refreshing) return null;
+    refreshing = true;
+    try {
+      var r = await fetch('/api/bootstrap', { cache: 'no-store' });
+      var j = await r.json();
+      S.encs = j.encounters || [];
+      if (j.skills) for (var k in j.skills) if (!(k in S.skills)) S.skills[k] = j.skills[k];
+      if (j.icons) for (var k2 in j.icons) S.icons[k2] = j.icons[k2];
+      if (j.classes) for (var c = 0; c < j.classes.length; c++) S.classes[String(j.classes[c])] = true;
+      S.dataRoot = j.dataRoot || '';
+      S.dataError = j.dataError || (S.dataRoot ? null : '没有自动找到 LOA METER 的战绩数据目录。');
+      if (S.cur) {
+        for (var i = 0; i < S.encs.length; i++) {
+          if (S.encs[i].id === S.cur.id) { S.cur = S.encs[i]; break; }
+        }
+      }
+      updateDataInfo();
+      if (!S.run) $('placeholder').textContent = S.dataError || '正在准备…';
+      renderEncList(true);
+      return j;
+    } finally { refreshing = false; }
+  }
+  var lastAutoRefresh = 0;
+  function autoRefresh() {
+    if (document.hidden) return;
+    if (!$('loading').hidden) return; // 正在解析记录时不打扰
+    var now = Date.now();
+    if (now - lastAutoRefresh < 5000) return;
+    lastAutoRefresh = now;
+    refreshBootstrap().catch(function () {});
+  }
+  window.addEventListener('focus', autoRefresh);
+  document.addEventListener('visibilitychange', autoRefresh);
+
+  async function boot() {
+    try { applyUiScale(Number(localStorage.getItem('zj_ui_scale') || localStorage.getItem('loa_ui_scale')) || 1); } catch (e) {}
+    try {
+      await refreshBootstrap();
+      if (/[?&]view=list/.test(location.search)) {
+        S.view = 'list';
+        $('tabList').classList.add('on');
+        $('tabTl').classList.remove('on');
+      }
+      // 支持直接打开某一场：?enc=184；没指定时自动打开最近的一场（打开即用）
+      var m = /[?&]enc=(\d+)/.exec(location.search);
+      var target = null;
+      if (m) {
+        var want = Number(m[1]);
+        for (var i = 0; i < S.encs.length; i++) {
+          if (S.encs[i].id === want) { target = S.encs[i]; break; }
+        }
+      }
+      if (!target && S.encs.length) target = S.encs[0];
+      if (target) openEnc(target);
+      else $('placeholder').textContent = S.dataError || '还没有可以查看的场次，打完一场后点左边的「刷新」。';
+    } catch (err) {
+      $('placeholder').textContent = '连接不上本地服务：' + (err && err.message || err);
+    }
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

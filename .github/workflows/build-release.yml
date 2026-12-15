@@ -1,0 +1,42 @@
+name: build-release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/pkg/战技回放" | Out-Null
+          Copy-Item -LiteralPath "dist/战技回放.exe" -Destination "dist/pkg/战技回放/战技回放.exe"
+          Copy-Item -LiteralPath "README.md" -Destination "dist/pkg/战技回放/README.md"
+          Compress-Archive -Path "dist/pkg/战技回放" -DestinationPath "dist/战技回放_便携版.zip" -Force
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhanji-huifang-windows
+          path: |
+            dist/战技回放.exe
+            dist/战技回放_便携版.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/战技回放.exe
+            dist/战技回放_便携版.zip

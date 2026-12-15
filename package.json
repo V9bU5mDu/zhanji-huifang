@@ -1,0 +1,14 @@
+{
+  "name": "zhanji-huifang",
+  "version": "1.0.0",
+  "private": true,
+  "description": "战技回放 - 读取 LOA METER 中文版战斗记录，以时间轴回看技能施放顺序、暴击与 Buff 覆盖",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node tools/build_exe.js"
+  },
+  "devDependencies": {
+    "postject": "1.0.0-alpha.6",
+    "resedit": "2.0.3"
+  }
+}
