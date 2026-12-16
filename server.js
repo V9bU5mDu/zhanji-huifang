@@ -18,7 +18,7 @@ try {
 const IS_SEA = !!SEA;
 if (IS_SEA) { try { process.emitWarning = function () {}; } catch (e) {} }
 
-const APP_VER = '1.0.0';
+const APP_VER = '1.1.0';
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : __dirname;
 const PUBLIC_DIR = path.join(APP_DIR, 'public');
 const ICONS_DIR = path.join(PUBLIC_DIR, 'icons', 'skills');
@@ -307,6 +307,220 @@ function readPlayerMeta() {
     }
   } finally { db.close(); }
   return { names, classes, ids };
+}
+
+// ---------- 玩家标注：伤害占比 / Team Con（辅助） ----------
+// 口径与原版插件一致：伤害占比 = 该玩家对首领的伤害 ÷ 全队对首领的伤害；
+// Team Con = 这个辅助给同队 3 名输出提供的增伤 ÷ 这 3 名输出的伤害。
+// 数据来自 encounters.db 的 encounter_final_state（终态载荷），缺的时候用 encounter_players 兜底。
+const SUPPORT_CLASS_IDS = new Set([105, 113, 204, 602]);
+const marksCache = new Map();
+const MARKS_CACHE_MAX = 24;
+
+function isSupportRow(row) {
+  if (row && row.isSupportB5A7 === true) return true;
+  if (row && row.isSupportB5A7 === false) return false;
+  return SUPPORT_CLASS_IDS.has(Number(row && row.classId));
+}
+
+// 和原版插件 applySupportContributionMetrics / calculateSupportContributionMetrics 同口径
+function computeSupportMarks(rows, payload) {
+  const result = new Map();
+  const buffStats = payload.buffStats && typeof payload.buffStats === 'object' ? payload.buffStats : {};
+  const si = buffStats.supportIndicators && typeof buffStats.supportIndicators === 'object' ? buffStats.supportIndicators : {};
+  const authority = payload.combatAuthority;
+  const hasBasis = authority != null && Object.prototype.hasOwnProperty.call(authority, 'conDamageBasis');
+  const historical = hasBasis && authority.conDamageBasis === 'belgardin-g2-v1' && authority.mode === 'typed-events' && authority.ready === true;
+  const partyScopeTrusted = si.partyScopeTrusted !== false;
+  const histReady = !historical || (
+    si.partyScopeTrusted === true && si.mechanicAuthorityVerified === true &&
+    typeof si.entries === 'number' && Number.isSafeInteger(si.entries) && si.entries >= 0 && si.unresolvedContributors === 0
+  );
+  let unresolved = Number(payload.unresolvedRowCount);
+  if (!Number.isFinite(unresolved)) unresolved = Number((payload.identityAuthority && payload.identityAuthority.unresolvedPlayerRows) || 0);
+  for (const r of rows) if (r && r.identityAuthorityUnresolved === true) unresolved++;
+  if (unresolved > 0 || !partyScopeTrusted || (hasBasis && !historical) || !histReady) return result;
+
+  let pairs = (Array.isArray(si.pairs) ? si.pairs : []).map(function (pair) {
+    const t = pair && pair.targetSourceId != null ? String(pair.targetSourceId).trim() : '';
+    const c = pair && pair.contributorSourceId != null ? String(pair.contributorSourceId).trim() : '';
+    let a = Math.trunc(Number(pair && pair.amount) || 0);
+    if (a < 0) a = 0;
+    return { t: t, c: c, a: a };
+  }).filter(function (p) { return p.t && p.c && p.a > 0; });
+
+  const invalid = new Set();
+  if (historical) {
+    const seen = new Set();
+    const okPairs = Array.isArray(si.pairs) && si.pairs.every(function (pair) {
+      if (!pair || typeof pair !== 'object') return false;
+      const ids = [pair.targetSourceId, pair.contributorSourceId];
+      for (const id of ids) {
+        const ok = (typeof id === 'string' || typeof id === 'number') &&
+          (typeof id !== 'number' || Number.isSafeInteger(id)) && /^[1-9]\d*$/.test(String(id));
+        if (!ok) return false;
+      }
+      if (typeof pair.amount !== 'number' || !Number.isSafeInteger(pair.amount) || pair.amount <= 0) return false;
+      const key = String(pair.targetSourceId) + ':' + String(pair.contributorSourceId);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (!okPairs) pairs = [];
+    const owners = new Map();
+    let conflict = false;
+    for (const row of rows) {
+      const ids = Array.isArray(row.conSourceIds) && row.conSourceIds.length ? row.conSourceIds : [row.sourceId];
+      for (const id of ids) {
+        const key = String(id), own = String(row.sourceId);
+        if (owners.has(key) && owners.get(key) !== own) { conflict = true; break; }
+        owners.set(key, own);
+      }
+      if (conflict) break;
+    }
+    if (conflict) return result;
+    const ledger = si.contributedBySource;
+    for (const row of rows) {
+      if (!isSupportRow(row)) continue;
+      let sum = 0;
+      let valid = ledger != null && typeof ledger === 'object' && !Array.isArray(ledger);
+      const ids = Array.isArray(row.conSourceIds) && row.conSourceIds.length ? row.conSourceIds : [row.sourceId];
+      if (valid) {
+        for (const id of ids) {
+          const key = String(id);
+          if (!Object.prototype.hasOwnProperty.call(ledger, key)) continue;
+          const amt = ledger[key];
+          if (typeof amt !== 'number' || !Number.isSafeInteger(amt) || amt < 0) { valid = false; break; }
+          sum += amt;
+        }
+      }
+      if (!valid || !Number.isSafeInteger(sum) || sum <= 0 || sum !== Number(row.supportBonusGiven)) invalid.add(String(row.sourceId));
+    }
+    for (const p of pairs) {
+      if (owners.has(p.t)) p.t = owners.get(p.t);
+      if (owners.has(p.c)) p.c = owners.get(p.c);
+    }
+  }
+
+  const players = rows.filter(function (r) { return r && !r.isEsther; }).map(function (r) {
+    return {
+      sid: r.sourceId != null ? String(r.sourceId) : '',
+      party: r.partyGroupIndex != null ? Number(r.partyGroupIndex) : null,
+      support: isSupportRow(r),
+      damage: Math.max(0, Number(r.totalDamage != null ? r.totalDamage : r.damage) || 0),
+      conEligible: Number(r.conEligibleDamage),
+      supportDamage: Math.max(0, Number(r.supportBonusGiven) || 0)
+    };
+  });
+  function pct(num, den, hist) {
+    if (hist) {
+      if (!Number.isSafeInteger(den) || den <= 0 || !Number.isSafeInteger(num) || num < 0 || num > den) return null;
+      return num / den * 100;
+    }
+    if (den <= 0) return 0;
+    return Math.max(0, Math.min(100, num / den * 100));
+  }
+  const validHist = function (p) { return Number.isSafeInteger(p.conEligible) && p.conEligible >= 0 && p.conEligible <= p.damage; };
+  const raidDen = historical
+    ? (players.every(validHist) ? players.reduce(function (s, p) { return s + p.conEligible; }, 0) : NaN)
+    : players.reduce(function (s, p) { return s + p.damage; }, 0);
+
+  for (const sp of players) {
+    if (!sp.support) continue;
+    let teamCon = null;
+    const raidCon = pct(sp.supportDamage, raidDen, historical);
+    const mine = pairs.filter(function (p) { return p.c === sp.sid; });
+    const dealers = players.filter(function (p) { return !p.support && p.party === sp.party; });
+    const okPairSum = !historical || mine.reduce(function (s, p) { return s + p.a; }, 0) === sp.supportDamage;
+    if (mine.length > 0 && okPairSum && sp.party != null && dealers.length === 3) {
+      const ids = new Set(dealers.map(function (d) { return d.sid; }));
+      const teamSup = mine.reduce(function (s, p) { return ids.has(p.t) ? s + Math.max(0, p.a) : s; }, 0);
+      let teamDen;
+      if (historical) teamDen = dealers.every(validHist) ? dealers.reduce(function (s, d) { return s + d.conEligible; }, 0) : NaN;
+      else teamDen = dealers.reduce(function (s, d) { return s + d.damage; }, 0);
+      const p = historical ? (Number.isInteger(teamSup) ? pct(teamSup, teamDen, true) : null) : pct(teamSup, teamDen, false);
+      if (p != null) teamCon = p;
+    }
+    if (invalid.has(sp.sid)) { teamCon = null; }
+    result.set(sp.sid, { teamCon: teamCon, raidCon: invalid.has(sp.sid) ? null : raidCon });
+  }
+  return result;
+}
+
+function readEncounterMarks(encId) {
+  if (marksCache.has(encId)) return marksCache.get(encId);
+  if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) return { id: encId, rows: [] };
+  const db = new DatabaseSync(DB_FILE, { readOnly: true });
+  try {
+    const ex = db.prepare('SELECT id FROM encounters WHERE id = ?').get(encId);
+    if (!ex) return { id: encId, rows: [], error: '没有这个场次' };
+    let fsRow = null, dbPlayers = [];
+    try { fsRow = db.prepare('SELECT payload_json FROM encounter_final_state WHERE encounter_row_id = ?').get(encId); } catch (e) {}
+    try {
+      dbPlayers = db.prepare(
+        'SELECT source_id, player_name, class_id, total_damage, damage_share FROM encounter_players WHERE encounter_row_id = ?'
+      ).all(encId);
+    } catch (e) {}
+
+    let payload = null;
+    if (fsRow && fsRow.payload_json) { try { payload = JSON.parse(fsRow.payload_json); } catch (e) { payload = null; } }
+    let out = null;
+    if (payload) {
+      let rows = [];
+      if (Array.isArray(payload.uiRows) && payload.uiRows.length) rows = payload.uiRows;
+      else if (Array.isArray(payload.displaySourceTotals) && payload.displaySourceTotals.length) rows = payload.displaySourceTotals;
+      else if (Array.isArray(payload.sourceTotals) && payload.sourceTotals.length) rows = payload.sourceTotals;
+      else if (Array.isArray(payload.playerSnapshots)) rows = payload.playerSnapshots;
+      if (rows.length) {
+        const con = computeSupportMarks(rows, payload);
+        let sumDmg = 0;
+        for (const r of rows) if (r && !r.isEsther) sumDmg += Math.max(0, Number(r.totalDamage != null ? r.totalDamage : r.damage) || 0);
+        out = [];
+        for (const r of rows) {
+          if (!r) continue;
+          const sid = r.sourceId != null ? String(r.sourceId) : '';
+          const rawName = r.playerName != null ? r.playerName : (r.sourceName != null ? r.sourceName : r.sourceLabel);
+          const name = rawName != null ? String(rawName).trim() : '';
+          if (!name && !sid) continue;
+          if (name.toLowerCase() === 'null') continue;
+          const isEsther = r.isEsther === true;
+          const support = !isEsther && isSupportRow(r);
+          const dmg = Math.max(0, Number(r.totalDamage != null ? r.totalDamage : r.damage) || 0);
+          const share = typeof r.damageShare === 'number' && Number.isFinite(r.damageShare) ? r.damageShare : (sumDmg > 0 ? dmg / sumDmg : null);
+          const m = support ? con.get(sid) : null;
+          out.push({
+            sid: sid, name: name, cls: r.classId != null ? r.classId : null,
+            role: isEsther ? 'npc' : (support ? 'support' : 'dps'),
+            npc: isEsther || undefined,
+            share: isEsther ? null : share,
+            teamCon: m && m.teamCon != null ? Math.round(m.teamCon * 10) / 10 : null,
+            raidCon: m && m.raidCon != null ? Math.round(m.raidCon * 10) / 10 : null
+          });
+        }
+      }
+    }
+    if (!out || !out.length) {
+      // 兜底：只有 encounter_players 时没有 Team Con 的配对证据，辅助显示 —
+      out = [];
+      for (const p of dbPlayers) {
+        const name = p.player_name != null ? String(p.player_name).trim() : '';
+        if (!name || name.toLowerCase() === 'null') continue;
+        const support = SUPPORT_CLASS_IDS.has(Number(p.class_id));
+        out.push({
+          sid: p.source_id != null ? String(p.source_id) : '', name: name, cls: p.class_id != null ? p.class_id : null,
+          role: support ? 'support' : 'dps',
+          share: typeof p.damage_share === 'number' ? p.damage_share : null,
+          teamCon: null, raidCon: null
+        });
+      }
+    }
+    const res = { id: encId, rows: out };
+    marksCache.set(encId, res);
+    while (marksCache.size > MARKS_CACHE_MAX) marksCache.delete(marksCache.keys().next().value);
+    return res;
+  } catch (e) {
+    return { id: encId, rows: [], error: String((e && e.message) || e) };
+  } finally { try { db.close(); } catch (e) {} }
 }
 
 // 技能元数据（由 tools/build_meta.js 从官方 Skill.json 生成）
@@ -848,6 +1062,13 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/bootstrap') {
       return json(res, 200, bootstrap());
+    }
+
+    const mk = /^\/api\/enc\/(\d+)\/marks$/.exec(p);
+    if (mk) {
+      const eid = Number(mk[1]);
+      if (!Number.isFinite(eid) || eid <= 0) return json(res, 400, { error: '场次编号不对' });
+      return json(res, 200, readEncounterMarks(eid));
     }
 
     if (p === '/api/shutdown' && req.method === 'POST') {

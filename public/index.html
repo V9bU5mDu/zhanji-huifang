@@ -171,13 +171,25 @@
   .tl-toolbar .hint { color: #5f7189; font-size: 12.5px; margin-left: 6px; }
 
   #tlWrap { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 0 18px 0; display: flex; }
-  #tlLeft { flex: none; width: 156px; background: #0b0f15; border-right: 1px solid #1e2733; z-index: 3; }
-  #tlCorner { height: 40px; display: flex; align-items: flex-end; padding: 0 14px 9px; color: #6e7d92; font-size: 12.5px; border-bottom: 1px solid #17202b; }
+  #tlLeft { flex: none; width: 248px; background: #0b0f15; border-right: 1px solid #1e2733; z-index: 3; }
+  #tlCorner { height: 40px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; padding: 0 12px 9px 14px; color: #6e7d92; font-size: 12.5px; border-bottom: 1px solid #17202b; white-space: nowrap; }
+  #tlCorner .corner-hint { color: #4f6178; font-size: 11.5px; }
   #tlNames { will-change: transform; }
-  .tl-name { display: flex; align-items: center; gap: 8px; padding: 0 12px; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,.045); }
+  .tl-name { display: flex; align-items: center; gap: 7px; padding: 0 10px 0 12px; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,.045); }
   .tl-name:nth-child(even) { background: rgba(255,255,255,.022); }
   .tl-name .pbar { width: 4px; align-self: stretch; background: var(--c); flex: none; margin-right: 2px; }
-  .tl-name .pn { color: #e0e8f0; font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-name .pn { flex: 1 1 auto; min-width: 0; color: #e0e8f0; font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; text-align: left; }
+  a.plink { color: inherit; text-decoration: none; cursor: pointer; }
+  a.plink:hover { color: #58a6ff !important; text-decoration: underline; text-underline-offset: 2px; }
+  .plain-name { cursor: default; }
+  .tl-name .pmark {
+    flex: none; margin-left: auto; padding: 1px 7px; border-radius: 9px;
+    font-size: 11px; line-height: 1.55; font-weight: 500; white-space: nowrap;
+    font-variant-numeric: tabular-nums; letter-spacing: .1px;
+  }
+  .pmark.dps { color: #9ecbff; background: rgba(47,129,247,.16); border: 1px solid rgba(47,129,247,.3); }
+  .pmark.sup { color: #ffd58a; background: rgba(210,153,34,.15); border: 1px solid rgba(210,153,34,.32); }
+  .pmark.na { color: #7d8ea3; background: rgba(125,142,163,.12); border: 1px solid rgba(125,142,163,.25); }
   #tlRight { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }
   #tlRight::-webkit-scrollbar { height: 11px; }
   #tlRight::-webkit-scrollbar-thumb { background: #263547; border-radius: 6px; }
@@ -186,7 +198,7 @@
   #tlSpace { position: relative; }
   #tl { position: sticky; left: 0; top: 0; display: block; cursor: crosshair; }
   .tl-empty { color: #6e7d92; padding: 28px 22px; font-size: 14px; }
-  #tlMiniWrap { padding: 0 34px 9px 174px; }
+  #tlMiniWrap { padding: 0 34px 9px 266px; }
   #tlMini { display: block; width: 100%; cursor: pointer; border-radius: 6px; }
   #tip {
     position: absolute; z-index: 10; pointer-events: none;
@@ -231,7 +243,7 @@
   .ot { text-align: right; color: #9fb0c5; font-size: 13.5px; font-variant-numeric: tabular-nums; font-family: "Cascadia Mono", Consolas, monospace; }
   .ow { display: flex; align-items: center; gap: 9px; min-width: 0; }
   .ow .pdot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
-  .ow .pn { color: var(--c); font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ow .pn { color: var(--c); font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
   .os { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .os .sn { color: #e6edf3; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #listMore { margin: 16px 12px 6px; color: #6e7d92; font-size: 13px; text-align: center; }
@@ -240,20 +252,26 @@
 
   /* ---------- 单次施放详情 ---------- */
   #detail {
-    position: fixed; z-index: 40; top: 16px; right: 16px; bottom: 16px; width: 376px;
-    max-width: calc(100vw - 36px); display: flex; flex-direction: column; overflow: hidden;
+    position: fixed; z-index: 40; top: 16px; right: 16px; width: 376px;
+    max-width: calc(100vw - 32px); max-height: calc(100vh - 32px);
+    display: flex; flex-direction: column; overflow: hidden;
     background: #0f1620; border: 1px solid #2b3b50; border-radius: 12px;
     box-shadow: 0 20px 55px rgba(0,0,0,.58), 0 0 0 1px rgba(255,255,255,.025) inset;
   }
-  #detail .d-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid #1b2736; background: linear-gradient(180deg, #141f2d, #0f1620); }
+  #detail.dragging { box-shadow: 0 26px 70px rgba(0,0,0,.72), 0 0 0 1px #3d6ea8 inset; user-select: none; }
+  body.drag-panel, body.drag-panel * { user-select: none !important; cursor: move !important; }
+  #detail .d-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid #1b2736; background: linear-gradient(180deg, #141f2d, #0f1620); cursor: move; user-select: none; }
+  #detail .d-grip { flex: none; width: 10px; align-self: stretch; margin: -4px 0; border-radius: 4px; background-image: radial-gradient(circle, #4b617c 1.3px, transparent 1.5px); background-size: 5px 5px; opacity: .85; }
   #detail .d-icon { width: 54px; height: 54px; border-radius: 9px; flex: none; object-fit: cover; background: #0a0e14; box-shadow: 0 0 0 1px rgba(255,255,255,.10) inset; }
   #detail .d-icon.fallback { display: flex; align-items: center; justify-content: center; font-size: 17px; letter-spacing: 0; background: #141c26; }
   #detail .d-tit { flex: 1; min-width: 0; }
   #detail .d-name { font-size: 16.5px; font-weight: 700; color: #eaf1f9; line-height: 1.35; word-break: break-word; }
   #detail .d-sub { color: #7d8ea3; font-size: 12.5px; margin-top: 4px; line-height: 1.55; }
+  #detail .d-sub a.plink { color: #b8c7d9; }
+  #detail .d-head a, #detail .d-head .d-close { cursor: pointer; }
   #detail .d-close { flex: none; border: 0; background: #1a2738; color: #9fb0c5; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; font-size: 17px; line-height: 1; }
   #detail .d-close:hover { background: #273b54; color: #fff; }
-  #detail .d-body { flex: 1; overflow-y: auto; padding: 12px 14px 22px; }
+  #detail .d-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 22px; }
   #detail .d-body::-webkit-scrollbar { width: 9px; }
   #detail .d-body::-webkit-scrollbar-thumb { background: #243346; border-radius: 5px; }
   .d-sec { color: #8b9bb0; font-size: 12.5px; font-weight: 600; margin: 15px 0 8px; display: flex; align-items: center; gap: 8px; }
@@ -389,7 +407,7 @@
       </div>
       <div id="tlMiniWrap"><canvas id="tlMini" title="整场全貌，点击或拖动跳转"></canvas></div>
       <div id="tlWrap">
-        <div id="tlLeft"><div id="tlCorner">玩家 \ 时间</div><div id="tlNames"></div></div>
+        <div id="tlLeft"><div id="tlCorner" title="点玩家名字可打开 loalogs.cn 角色页（NPC 不带链接）"><span>玩家 / NPC</span><span class="corner-hint">点名字看角色</span></div><div id="tlNames"></div></div>
         <div id="tlRight"><div id="tlSpace"><canvas id="tl"></canvas></div></div>
         <div id="tip" hidden></div>
       </div>
@@ -404,8 +422,10 @@
     <ul>
       <li><b>打开就会自动显示最近一场战斗</b>；也可以在左边换别的场次。</li>
       <li><b>时间轴</b>：每人一行，每个图标就是一次技能施放。鼠标放上去看时间、技能、暴击次数；<b>点一下图标</b>看这一次施放的详情（伤害、暴击率、当时身上有哪些 Buff）。</li>
+      <li>左边<b>玩家栏</b>每个人名字后面都有标注：输出显示<b>伤害占比</b>（对首领伤害 ÷ 全队对首领伤害）；辅助显示 <b>Team Con</b>（这个辅助给同队 3 名输出提供的增伤 ÷ 这 3 名输出的伤害，口径和原版插件一致，证据不足时显示 —）；NPC（埃斯德）显示 <b>NPC</b>，是原版插件单独统计的助战角色，不算玩家、也不算进伤害占比。鼠标放上去有说明，标注跟着当前场次变化。<b>点玩家名字</b>会在新标签页打开 loalogs.cn 的角色页（NPC 和没记录到名字的玩家不带链接）。</li>
       <li><b>顺序列表</b>：按时间从早到晚列出所有施放，点任意一行也能打开详情。</li>
-      <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点人名可以隐藏 / 显示某个人。</li>
+      <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点上方圆角标签可以隐藏 / 显示某个人。</li>
+      <li><b>详情面板</b>默认在右侧：<b>按住标题栏可以拖到任意位置</b>（不会再挡住想看的技能），双击标题栏回到右侧，位置会自动记住。</li>
       <li>看完点右上角<b>「退出工具」</b>关闭后台；下次双击桌面上的「战技回放」图标即可。</li>
     </ul>
     <div class="hc-foot">第一次用：先打开一次官方 LOA METER 中文版并打完至少一场战斗，本工具会自动找它的战斗记录。如果左边提示找不到，点「重新检测」即可。</div>
@@ -444,8 +464,11 @@
     sel: null,
     dataRoot: '',
     dataError: null,
+    marks: null,
+    marksEnc: 0,
     smOpen: false,
-    smAct: -1
+    smAct: -1,
+    detailPos: null
   };
 
   // ---------- 小工具 ----------
@@ -487,6 +510,30 @@
     if (n >= 1e8) return (n / 1e8).toFixed(2) + ' 亿';
     if (n >= 1e4) return (n / 1e4).toFixed(1) + ' 万';
     return fmtInt(n);
+  }
+  function fmtPct1(v) {
+    v = Number(v) || 0;
+    return (Math.round(v * 10) / 10).toFixed(1) + '%';
+  }
+  // 角色收集网站：点玩家名在新标签页打开 loalogs.cn 的角色页
+  // NPC（埃斯德）和没有名字的占位玩家不生成链接
+  var PROFILE_BASE = 'https://loalogs.cn/players/';
+  function playerUrl(name) { return PROFILE_BASE + encodeURIComponent(String(name).trim()); }
+  function markInfo(name) { return (S.marks && S.marks[String(name)]) || null; }
+  function canLinkPlayer(name) {
+    var n = String(name);
+    if (n === '本地玩家（未记录名字）' || n.indexOf('未知玩家 #') === 0) return false;
+    var mk = markInfo(n);
+    return !(mk && mk.role === 'npc');
+  }
+  function playerLink(name, extraCls) {
+    var cls = extraCls || '';
+    if (!canLinkPlayer(name)) {
+      var mk = markInfo(name);
+      var tip = mk && mk.role === 'npc' ? ' title="NPC（埃斯德）：原版插件单独统计，不是玩家"' : '';
+      return '<span class="' + cls + ' plain-name"' + tip + '>' + esc(name) + '</span>';
+    }
+    return '<a class="plink' + (cls ? ' ' + cls : '') + '" href="' + esc(playerUrl(name)) + '" target="_blank" rel="noopener noreferrer" title="在 loalogs.cn 查看「' + esc(name) + '」的角色页（新标签打开）">' + esc(name) + '</a>';
   }
   function buffCatLabel(cat) {
     return ({
@@ -546,6 +593,52 @@
       var on = !!(S.sel && it && it.c === S.sel.c);
       if (on) r.classList.add('sel'); else r.classList.remove('sel');
     }
+  }
+
+  // 详情面板位置：默认贴右边；拖动标题栏后可停在任何地方，并记住位置
+  var DETAIL_POS_KEY = 'zj_detail_pos';
+  function detailScale() { return S.uiScale || 1; }
+  function readDetailPos() {
+    try {
+      var p = JSON.parse(localStorage.getItem(DETAIL_POS_KEY) || 'null');
+      if (p && typeof p.left === 'number' && typeof p.top === 'number' && isFinite(p.left) && isFinite(p.top)) return { left: p.left, top: p.top };
+    } catch (e) {}
+    return null;
+  }
+  function saveDetailPos(pos) {
+    try {
+      if (pos) localStorage.setItem(DETAIL_POS_KEY, JSON.stringify({ left: Math.round(pos.left), top: Math.round(pos.top) }));
+      else localStorage.removeItem(DETAIL_POS_KEY);
+    } catch (e) {}
+  }
+  function clampDetailPos(pos) {
+    var panel = $('detail');
+    if (!panel) return pos;
+    var z = detailScale();
+    var w = panel.offsetWidth || 376, h = panel.offsetHeight || 300;
+    var vw = window.innerWidth / z, vh = window.innerHeight / z;
+    return {
+      left: Math.max(0, Math.min(Math.max(0, vw - w), pos.left)),
+      top: Math.max(0, Math.min(Math.max(0, vh - h), pos.top))
+    };
+  }
+  function applyDetailPos() {
+    var panel = $('detail');
+    if (!panel) return;
+    var z = detailScale();
+    panel.style.maxHeight = Math.max(160, Math.floor(window.innerHeight / z) - 16) + 'px';
+    if (!S.detailPos) {
+      panel.style.left = ''; panel.style.top = ''; panel.style.right = ''; panel.style.bottom = '';
+      panel.style.maxWidth = '';
+      return;
+    }
+    var p = clampDetailPos(S.detailPos);
+    S.detailPos = p;
+    panel.style.left = p.left + 'px';
+    panel.style.top = p.top + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.maxWidth = Math.max(240, Math.floor(window.innerWidth / z) - 16) + 'px';
   }
 
   function closeDetail(skipPaint) {
@@ -608,9 +701,10 @@
       if (g1.length) buffHtml += '<div class="bgroup"><div class="bt">' + (g0.length ? '其他增益 / 被动 / 消耗品' : '覆盖的状态') + '</div><div class="bchips">' + g1.map(chipHtml).join('') + '</div></div>';
     }
 
-    var head = '<div class="d-head">' + skillBadge(sid, 'd-icon') +
+    var head = '<div class="d-head" title="按住这里可以拖动面板；双击回到右侧">' +
+      '<i class="d-grip" aria-hidden="true"></i>' + skillBadge(sid, 'd-icon') +
       '<div class="d-tit"><div class="d-name">' + esc(skillName(sid)) + '</div>' +
-      '<div class="d-sub">' + esc(p.name) + ' · ' + fmtT(c[0] - enc.start) +
+      '<div class="d-sub">' + playerLink(p.name) + ' · ' + fmtT(c[0] - enc.start) +
       (total > 1 ? ' · 本场第 ' + nth + ' / ' + total + ' 次施放' : '') + ' · 单次施放</div></div>' +
       '<button class="d-close" title="关闭（Esc）">×</button></div>';
 
@@ -641,6 +735,7 @@
     var panel = $('detail');
     panel.innerHTML = head + body;
     panel.hidden = false;
+    applyDetailPos();
     var imgs = panel.querySelectorAll('.bchip img');
     for (var ii = 0; ii < imgs.length; ii++) {
       imgs[ii].addEventListener('error', function () { this.classList.add('err'); });
@@ -664,9 +759,19 @@
       else if (y + TL_ROW * 2 > wrap.scrollTop + wrap.clientHeight) wrap.scrollTop = y + TL_ROW * 2 - wrap.clientHeight;
     }
     var margin = 64;
-    var visRight = Math.max(140, vw - 400); // 右侧详情面板会盖住这一段
-    if (x < right.scrollLeft + margin) right.scrollLeft = Math.max(0, x - margin);
-    else if (x > right.scrollLeft + visRight - margin) right.scrollLeft = Math.min(right.scrollWidth - vw, x - visRight + margin);
+    // 根据详情面板当前停靠位置，算出时间轴上没有被挡住的那段可视范围
+    var z = detailScale();
+    var visL = 0, visR = vw;
+    var panel = $('detail');
+    if (panel && !panel.hidden) {
+      var rr = right.getBoundingClientRect(), pr = panel.getBoundingClientRect();
+      var pl = (pr.left - rr.left) / z, prr = (pr.right - rr.left) / z;
+      if (pl > vw * 0.45) visR = Math.max(160, Math.min(vw, pl - 14));
+      else if (prr < vw * 0.55) visL = Math.max(0, Math.min(vw - 160, prr + 14));
+    }
+    var viewL = visL + margin, viewR = Math.max(viewL + 40, visR - margin);
+    if (x < right.scrollLeft + viewL) right.scrollLeft = Math.max(0, x - viewL);
+    else if (x > right.scrollLeft + viewR) right.scrollLeft = Math.min(right.scrollWidth - vw, x - viewR);
   }
   function stepSel(dir) {
     if (!S.sel || !S.cur) return;
@@ -736,6 +841,25 @@
     setLoading({ title: title, pct: s.percent || 0, detail: detail });
   }
 
+  // 玩家标注（当前场次）：输出 → 伤害占比，辅助 → Team Con；口径和原版插件一致
+  function loadMarks(enc) {
+    var eid = enc.id;
+    S.marksEnc = eid;
+    fetch('/api/enc/' + eid + '/marks', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (S.marksEnc !== eid) return;
+      var m = {};
+      var rows = (j && j.rows) || [];
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r && r.name) m[String(r.name)] = r;
+      }
+      S.marks = m;
+      if (S.cur && S.cur.id === eid && S.run && S.run.runId === S.cur.runId) draw();
+    }).catch(function () {});
+  }
+
   function openEnc(enc) {
     S.cur = enc;
     closeDetail(true);
@@ -743,6 +867,8 @@
     S.hidden = {};
     S.q = '';
     S.failedRun = null;
+    S.marks = null;
+    loadMarks(enc);
     S.tlZoom = defaultZoomFor(enc);
     S.resetTlScroll = true;
     if ($('tlZoomRange')) $('tlZoomRange').value = S.tlZoom;
@@ -918,12 +1044,31 @@
       span: Math.max(1, enc.end - enc.start)
     };
 
-    // 左侧玩家名（与画布行高对齐）
+    // 左侧玩家名（与画布行高对齐）+ 标注：输出显示伤害占比，辅助显示 Team Con
     var nh = '';
     for (var i = 0; i < list.length; i++) {
       var pn = list[i];
-      nh += '<div class="tl-name" style="--c:' + pn.color + ';height:' + TL_ROW + 'px" title="' + esc(pn.name) + '">' +
-        '<i class="pbar"></i><span class="pn">' + esc(pn.name) + '</span></div>';
+      var mk = S.marks && S.marks[pn.name];
+      var badge = '', rowTitle = pn.name;
+      if (mk && mk.role === 'npc') {
+        badge = '<span class="pmark na" title="NPC（埃斯德）：原版插件单独统计，不算玩家，也不参与伤害占比">NPC</span>';
+        rowTitle = pn.name + ' · NPC（埃斯德）';
+      } else if (mk && mk.role === 'support') {
+        if (mk.teamCon != null) {
+          var tcTxt = fmtPct1(mk.teamCon);
+          badge = '<span class="pmark sup" title="Team Con ' + tcTxt + '：这个辅助给同队 3 名输出提供的增伤 ÷ 这 3 名输出的伤害">Team Con ' + tcTxt + '</span>';
+          rowTitle = pn.name + ' · 辅助 · Team Con ' + tcTxt;
+        } else {
+          badge = '<span class="pmark na" title="Team Con：这场官方记录证据不足，原版插件也算不出来">Team Con —</span>';
+          rowTitle = pn.name + ' · 辅助 · Team Con 暂无（官方记录证据不足）';
+        }
+      } else if (mk && mk.role === 'dps' && typeof mk.share === 'number' && isFinite(mk.share)) {
+        var shTxt = fmtPct1(mk.share * 100);
+        badge = '<span class="pmark dps" title="伤害占比 ' + shTxt + '：这个玩家对首领的伤害 ÷ 全队对首领的伤害">' + shTxt + '</span>';
+        rowTitle = pn.name + ' · 输出 · 伤害占比 ' + shTxt;
+      }
+      nh += '<div class="tl-name" style="--c:' + pn.color + ';height:' + TL_ROW + 'px" title="' + esc(rowTitle) + '">' +
+        '<i class="pbar"></i>' + playerLink(pn.name, 'pn') + badge + '</div>';
     }
     $('tlNames').innerHTML = nh || '<div class="tl-empty">没有可显示的玩家</div>';
 
@@ -1234,7 +1379,7 @@
       html += '<div class="orow clickable" data-i="' + i + '" title="点击查看这次施放的详情">' +
         '<span class="seq">' + (i + 1) + '</span>' +
         '<span class="ot">' + fmtT(r.t - S.cur.start) + '</span>' +
-        '<span class="ow" style="--c:' + r.color + '"><i class="pdot"></i><span class="pn">' + esc(r.name) + '</span></span>' +
+        '<span class="ow" style="--c:' + r.color + '"><i class="pdot"></i>' + playerLink(r.name, 'pn') + '</span>' +
         '<span class="os">' + skillBadge(r.sk) + '<span class="sn' + (hasSkillName(r.sk) ? '' : ' unk') + '">' + esc(skillName(r.sk)) + '</span></span>' +
         '</div>';
     }
@@ -1415,6 +1560,7 @@
   });
 
   $('listWrap').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('a.plink')) return; // 点玩家名：打开角色页，不弹详情
     var el = ev.target.closest ? ev.target.closest('.orow.clickable') : null;
     if (!el) return;
     var idx = Number(el.getAttribute('data-i'));
@@ -1424,6 +1570,48 @@
   $('detail').addEventListener('click', function (ev) {
     if (ev.target.closest && ev.target.closest('.d-close')) closeDetail();
   });
+  // 详情面板：按住标题栏拖动；双击标题栏回到默认的右侧
+  (function () {
+    var panel = $('detail');
+    var drag = null;
+    function endDrag() {
+      if (!drag) return;
+      drag = null;
+      panel.classList.remove('dragging');
+      document.body.classList.remove('drag-panel');
+      saveDetailPos(S.detailPos);
+    }
+    panel.addEventListener('mousedown', function (ev) {
+      if (ev.button !== 0) return;
+      if (!ev.target.closest || !ev.target.closest('.d-head')) return;
+      if (ev.target.closest('.d-close') || ev.target.closest('a')) return;
+      var z = detailScale();
+      var r = panel.getBoundingClientRect();
+      S.detailPos = clampDetailPos({ left: r.left / z, top: r.top / z });
+      applyDetailPos();
+      drag = { dx: ev.clientX / z - S.detailPos.left, dy: ev.clientY / z - S.detailPos.top };
+      panel.classList.add('dragging');
+      document.body.classList.add('drag-panel');
+      ev.preventDefault();
+    });
+    window.addEventListener('mousemove', function (ev) {
+      if (!drag || !S.detailPos) return;
+      if (typeof ev.buttons === 'number' && ev.buttons === 0) { endDrag(); return; }
+      var z = detailScale();
+      S.detailPos = clampDetailPos({ left: ev.clientX / z - drag.dx, top: ev.clientY / z - drag.dy });
+      panel.style.left = S.detailPos.left + 'px';
+      panel.style.top = S.detailPos.top + 'px';
+    });
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('blur', endDrag);
+    panel.addEventListener('dblclick', function (ev) {
+      if (!ev.target.closest || !ev.target.closest('.d-head')) return;
+      if (ev.target.closest('.d-close') || ev.target.closest('a')) return;
+      S.detailPos = null;
+      saveDetailPos(null);
+      applyDetailPos();
+    });
+  })();
   window.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (!$('helpMask').hidden) { closeHelp(); return; }
@@ -1495,6 +1683,7 @@
     document.body.style.zoom = s;
     $('uiPct').textContent = Math.round(s * 100) + '%';
     try { localStorage.setItem('zj_ui_scale', String(s)); } catch (e) {}
+    if (S.sel) applyDetailPos();
     setTimeout(function () { if (S.cur && S.run) draw(); }, 30);
   }
   $('uiMinus').addEventListener('click', function () { applyUiScale(S.uiScale - 0.1); });
@@ -1525,6 +1714,7 @@
 
   window.addEventListener('resize', function () {
     if (S.cur && S.run && S.view === 'tl') draw();
+    if (S.sel) applyDetailPos();
   });
 
   // ---------- 启动 / 刷新场次列表 ----------
@@ -1662,6 +1852,7 @@
 
   async function boot() {
     try { applyUiScale(Number(localStorage.getItem('zj_ui_scale') || localStorage.getItem('loa_ui_scale')) || 1); } catch (e) {}
+    S.detailPos = readDetailPos();
     try {
       await refreshBootstrap();
       if (/[?&]view=list/.test(location.search)) {
