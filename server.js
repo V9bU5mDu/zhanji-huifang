@@ -18,7 +18,7 @@ try {
 const IS_SEA = !!SEA;
 if (IS_SEA) { try { process.emitWarning = function () {}; } catch (e) {} }
 
-const APP_VER = '1.1.0';
+const APP_VER = '1.1.2';
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : __dirname;
 const PUBLIC_DIR = path.join(APP_DIR, 'public');
 const ICONS_DIR = path.join(PUBLIC_DIR, 'icons', 'skills');
@@ -26,7 +26,7 @@ const META_DIR = path.join(APP_DIR, 'cache');
 const SKILL_META_FILE = path.join(META_DIR, 'skill_meta.json');
 const BUFF_META_FILE = path.join(META_DIR, 'buff_meta.json');
 const PREFERRED_PORT = Number(process.env.LOA_PORT || 8787);
-const DATA_VER = 4;
+const DATA_VER = 5;
 
 function fileExists(p) {
   try { fs.accessSync(p, fs.constants.R_OK); return true; } catch (e) { return false; }
@@ -598,17 +598,79 @@ function rememberRun(id, data) {
   }
 }
 
-// 只读文件开头判断缓存版本，不整份解析（列表里判断“是否已缓存”用，避免一次读几十 MB）
-function cacheValid(id) {
+// 插件更新后会在一场运行里持续往同一个记录文件后面追加内容（后续战斗、心跳），
+// 所以缓存要记住“解析时文件有多长、覆盖到什么时间”，记录文件变长后按需重新解析。
+function tapeInfoForRun(id, tapeName) {
+  try {
+    if (!RUNS_DIR || !tapeName) return null;
+    const st = fs.statSync(path.join(RUNS_DIR, id, 'captures', tapeName));
+    return { size: st.size };
+  } catch (e) { return null; }
+}
+// 同一场运行里最新一场“已结束”战斗的结束时间，用来判断缓存是否已经覆盖到它
+function latestEncounterEndForRun(runId) {
+  if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) return 0;
+  let db;
+  try {
+    db = new DatabaseSync(DB_FILE, { readOnly: true });
+    const rows = db.prepare('SELECT started_at, closed_at, duration_seconds, run_dir FROM encounters WHERE run_dir LIKE ?').all('%' + runId + '%');
+    let max = 0;
+    for (const e of rows) {
+      let rd = '';
+      try { rd = path.basename(String(e.run_dir || '')); } catch (err) {}
+      if (rd !== runId) continue;
+      const start = parseIsoMs(e.started_at);
+      const end = parseIsoMs(e.closed_at) || (start + Math.max(0, Number(e.duration_seconds) || 0) * 1000);
+      if (end > max) max = end;
+    }
+    return max;
+  } catch (e) { return 0; }
+  finally { if (db) try { db.close(); } catch (e) {} }
+}
+function isFreshMeta(id, meta) {
+  if (!meta || typeof meta.tape !== 'string' || typeof meta.tapeSize !== 'number') return false;
+  const ti = tapeInfoForRun(id, meta.tape);
+  if (!ti) return false;
+  if (ti.size < meta.tapeSize) return false; // 记录文件被替换或截短
+  if (ti.size === meta.tapeSize) return true;
+  // 只多了一点点（正在边打边写的心跳/零碎事件）且刚刚才解析过：先用现有结果，别为这点尾巴反复重算
+  if (ti.size - meta.tapeSize <= 1536 * 1024 && Date.now() - (meta.builtAt || 0) < 120000) return true;
+  // 记录文件变长了：如果缓存已经覆盖到本场运行里最新一场已结束战斗的结束时间，就沿用现有结果，
+  // 免得插件在后台继续写心跳/后续战斗时反复解析
+  if (typeof meta.lastEventMs === 'number' && meta.lastEventMs > 0) {
+    const need = latestEncounterEndForRun(id);
+    if (!need || meta.lastEventMs >= need - 1000) return true;
+  }
+  return false;
+}
+function isFreshCache(id, d) {
+  if (!d || d.v !== DATA_VER) return false;
+  return isFreshMeta(id, d);
+}
+
+// 只读文件开头判断缓存版本与记录文件是否已变化，不整份解析（列表里判断“是否已缓存”用，避免一次读几十 MB）
+function readCacheHeader(id) {
   const p = cachePath(id);
   let fd;
   try {
     fd = fs.openSync(p, 'r');
-    const buf = Buffer.alloc(16);
-    const n = fs.readSync(fd, buf, 0, 16, 0);
-    return buf.toString('latin1', 0, n).indexOf('{"v":' + DATA_VER + ',') === 0;
-  } catch (e) { return false; }
+    const buf = Buffer.alloc(512);
+    const n = fs.readSync(fd, buf, 0, 512, 0);
+    const s = buf.toString('latin1', 0, n);
+    if (s.indexOf('{"v":' + DATA_VER + ',') !== 0) return null;
+    const tm = /"tape":"([^"]+)"/.exec(s);
+    const sm = /"tapeSize":(\d+)/.exec(s);
+    const lm = /"lastEventMs":(\d+)/.exec(s);
+    const bm = /"builtAt":(\d+)/.exec(s);
+    if (!tm || !sm || !lm) return null;
+    return { tape: tm[1], tapeSize: Number(sm[1]), lastEventMs: Number(lm[1]), builtAt: bm ? Number(bm[1]) : 0 };
+  } catch (e) { return null; }
   finally { if (fd !== undefined) try { fs.closeSync(fd); } catch (e) {} }
+}
+function cacheValid(id) {
+  const h = readCacheHeader(id);
+  if (!h) return false;
+  return isFreshMeta(id, h);
 }
 
 // 缓存自动清理：旧版缓存直接删；run 缓存最多保留 80 份 / 150MB，超了从最旧的删
@@ -629,7 +691,7 @@ function pruneCache(keepId) {
   let total = 0, kept = 0;
   for (const it of items) {
     if (it.id === keepId) { total += it.size; kept++; continue; }
-    if (!cacheValid(it.id)) { try { fs.unlinkSync(it.fp); } catch (e) {} continue; } // 旧版本/损坏的缓存
+    if (!readCacheHeader(it.id)) { try { fs.unlinkSync(it.fp); } catch (e) {} continue; } // 旧版本/损坏的缓存直接删；当前版本的就算“落后一点”也先留着
     if (total + it.size > CACHE_MAX_BYTES || kept >= CACHE_MAX_FILES) {
       try { fs.unlinkSync(it.fp); continue; } catch (e) {}
     }
@@ -640,6 +702,7 @@ function pruneCache(keepId) {
 function loadRunCache(id) {
   if (memCache.has(id)) {
     const hit = memCache.get(id);
+    if (!isFreshCache(id, hit)) { memCache.delete(id); return null; } // 记录文件后来又追加了内容
     memCache.delete(id); memCache.set(id, hit); // 最近用过，挪到末尾
     return hit;
   }
@@ -647,7 +710,7 @@ function loadRunCache(id) {
   if (!fs.existsSync(p)) return null;
   try {
     const d = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (!d || d.v !== DATA_VER) return null; // 旧版缓存没有命中/增益数据，重新解析
+    if (!isFreshCache(id, d)) return null; // 旧版缓存或记录文件已变化，重新解析
     rememberRun(id, d);
     return d;
   } catch (e) { return null; }
@@ -664,6 +727,11 @@ const K_NAME = Buffer.from('"name":', 'latin1');
 const K_LANE = Buffer.from('"lane":"skillStart"', 'latin1');
 
 const jobs = new Map(); // runId -> job
+// 增量解析用的中间状态：记录已经读到文件的哪个字节、以及累计的原始事件集合。
+// 插件在一场运行里会持续往同一个记录文件追加内容，文件变长时只读新追加的尾巴，
+// 不用从头再扫几百 MB。只放内存，服务重启后第一次会从头解析一遍。
+const runStates = new Map(); // runId -> { tape, offset, ctx }
+const RUN_STATES_MAX = 2;
 
 function jobSnap(job) {
   return {
@@ -722,6 +790,7 @@ function scanRegion(region, ctx) {
     if (!e) continue;
     const p = e.typedPayload || {};
     const t = Number(e.capturedAtMs);
+    if (Number.isFinite(t) && t > ctx.lastEventMs) ctx.lastEventMs = t;
     if (kind === 1) {
       if (e.kind !== 'skillCast' || p.lane !== 'skillStart' || p.skillId == null || p.sourceId == null) continue;
       if (Number.isFinite(t)) ctx.casts.push([t, String(p.sourceId), Number(p.skillId)]);
@@ -782,13 +851,20 @@ async function parseRun(runId) {
     job.totalBytes = total;
 
     const dbMeta = readPlayerMeta();
-    const ctx = {
+    // 同一个记录文件、而且上次已经读到某个位置：从那个位置接着往后读（增量）
+    let st = runStates.get(runId);
+    if (st && (st.tape !== tapes[tapes.length - 1] || st.offset > total)) st = null;
+    const ctx = st ? st.ctx : {
       playerIds: dbMeta.ids,
-      casts: [], idents: [], locals: new Set(), status: [], damage: [], owns: []
+      casts: [], idents: [], locals: new Set(), status: [], damage: [], owns: [], lastEventMs: 0
     };
+    const start = st ? st.offset : 0;
+    job.readBytes = start;
+    job.castsFound = ctx.casts.length;
+    if (start > 0) job.percent = Math.min(99, Math.floor((start / total) * 100));
 
-    let read = 0, lastTick = 0, carry = null;
-    const stream = fs.createReadStream(tape, { highWaterMark: 8 * 1024 * 1024 });
+    let read = start, lastTick = 0, carry = null;
+    const stream = fs.createReadStream(tape, { start: start, highWaterMark: 8 * 1024 * 1024 });
     for await (const chunk of stream) {
       if (job.canceled) {
         jobs.delete(runId);
@@ -815,20 +891,40 @@ async function parseRun(runId) {
         if (pct > job.percent) job.percent = Math.min(99, pct);
       }
     }
-    if (carry && carry.length) scanRegion(Buffer.concat([carry, Buffer.from('\n')]), ctx);
+    // 文件末尾还没写完的半行不消费：已解析到最后一个换行处，下次增量从这个位置重读
+    const consumed = read - (carry ? carry.length : 0);
     carry = null;
-    job.readBytes = total;
+    job.readBytes = consumed;
     job.castsFound = ctx.casts.length;
     job.phase = 'building';
     job.percent = 99;
 
+    // 保存增量状态（只留最近两个 run）
+    runStates.delete(runId);
+    runStates.set(runId, { tape: tapes[tapes.length - 1], offset: consumed, ctx });
+    while (runStates.size > RUN_STATES_MAX) runStates.delete(runStates.keys().next().value);
+
+    const data = buildRunData(ctx, runId, tapes[tapes.length - 1], consumed, dbMeta);
+    fs.writeFileSync(cachePath(runId), JSON.stringify(data));
+    rememberRun(runId, data);
+    try { pruneCache(runId); } catch (e) {}
+
+    job.percent = 100; job.phase = 'done'; job.running = false;
+  } catch (err) {
+    job.error = String((err && err.message) || err);
+    job.phase = 'error'; job.running = false;
+  }
+  return job;
+}
+
+// 把累计的原始事件整理成前端用的结构。ctx 保持只读（不改动、不清空），
+// 这样记录文件再变长时可以在同一个 ctx 上继续增量解析。
+function buildRunData(ctx, runId, tapeName, offset, dbMeta) {
     // ---- 整理玩家 & 关联伤害 ----
     const names = new Map();
     for (const it of ctx.idents) names.set(it[0], { name: it[1], classId: it[2] });
-    ctx.idents = null;
 
     const ownerOf = new Map(ctx.owns);
-    ctx.owns = null;
     function resolveOwner(sid) {
       let x = sid, n = 0;
       while (ownerOf.has(x) && n < 8) {
@@ -867,8 +963,6 @@ async function parseRun(runId) {
       if (!arr) { arr = []; castsBySidSkill.set(key, arr); }
       arr.push(c);
     }
-    ctx.casts = null;
-
     for (const d of ctx.damage) {
       const t = d[0], src = d[1], skillId = d[2];
       let arr = castsBySidSkill.get(src + '|' + skillId);
@@ -891,7 +985,6 @@ async function parseRun(runId) {
       else if (d[5] === 1) c[7]++;  // hitOption 1 = 头击/正面
       c[8] += d[6];
     }
-    ctx.damage = null;
     castsBySidSkill.clear();
 
     // ---- 状态区间（施放时覆盖的 Buff）----
@@ -922,7 +1015,6 @@ async function parseRun(runId) {
       if (o.buff) addSpan(o.target, o.buff, o.t, 0);
     }
     open.clear();
-    ctx.status = null;
 
     const usedBuffs = new Set();
     for (const pl of playersByName.values()) {
@@ -964,17 +1056,7 @@ async function parseRun(runId) {
       if (m) buffs[id] = [m[0], m[1] || '', m[2] || ''];
     }
 
-    const data = { v: DATA_VER, builtAt: Date.now(), tape: tapes[tapes.length - 1], players, buffs };
-    fs.writeFileSync(cachePath(runId), JSON.stringify(data));
-    rememberRun(runId, data);
-    try { pruneCache(runId); } catch (e) {}
-
-    job.percent = 100; job.phase = 'done'; job.running = false;
-  } catch (err) {
-    job.error = String((err && err.message) || err);
-    job.phase = 'error'; job.running = false;
-  }
-  return job;
+    return { v: DATA_VER, tape: tapeName, tapeSize: offset, lastEventMs: Math.round(ctx.lastEventMs || 0), builtAt: Date.now(), players, buffs };
 }
 
 // ---------- 接口 ----------
@@ -1092,9 +1174,15 @@ const server = http.createServer(async (req, res) => {
       const cached = loadRunCache(runId);
       if (cached) return json(res, 200, cached);
 
-      if (u.searchParams.get('retry') === '1') jobs.delete(runId);
+      const retryReq = u.searchParams.get('retry') === '1';
+      if (retryReq) { jobs.delete(runId); runStates.delete(runId); }
       let job = jobs.get(runId);
-      if (!job || (!job.running && job.phase === 'canceled')) {
+      // 上次解析直接报错的，别每次轮询都重来一遍，把错误原样返回让页面提示
+      if (job && job.phase === 'error' && !retryReq) {
+        return json(res, 202, Object.assign({ pending: true }, jobSnap(job)));
+      }
+      // 没有任务，或任务已经结束（done / canceled）但缓存又过期了：重新解析（有增量状态就只读新追加的尾巴）
+      if (!job || !job.running) {
         parseRun(runId);
         job = jobs.get(runId);
       }

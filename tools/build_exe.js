@@ -19,7 +19,7 @@ const ROOT = path.join(__dirname, '..');
 const BUILD = path.join(__dirname, '_build');
 const DIST = path.join(ROOT, 'dist');
 const OUT_NAME = '战技回放.exe';
-const VERSION = '1.1.0';
+const VERSION = '1.1.2';
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
 function run(cmd, args, opts) {
