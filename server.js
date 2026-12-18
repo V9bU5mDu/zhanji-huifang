@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { StringDecoder } = require('node:string_decoder');
 
 // 单文件版（Node SEA）检测：页面/图标/元数据都打包进 exe，换电脑不需要带文件夹
 let SEA = null;
@@ -18,7 +19,7 @@ try {
 const IS_SEA = !!SEA;
 if (IS_SEA) { try { process.emitWarning = function () {}; } catch (e) {} }
 
-const APP_VER = '1.1.2';
+const APP_VER = '1.2.0';
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : __dirname;
 const PUBLIC_DIR = path.join(APP_DIR, 'public');
 const ICONS_DIR = path.join(PUBLIC_DIR, 'icons', 'skills');
@@ -263,7 +264,7 @@ function readEncounters() {
   const db = new DatabaseSync(DB_FILE, { readOnly: true });
   try {
     return db.prepare(
-      'SELECT id, started_at, closed_at, boss_name, gate_name, duration_seconds, row_count FROM encounters ORDER BY started_at DESC'
+      'SELECT id, started_at, closed_at, boss_name, gate_name, duration_seconds, row_count, local_player_name, local_class_id FROM encounters ORDER BY started_at DESC'
     ).all();
   } catch (e) { return []; }
   finally { try { db.close(); } catch (e) {} }
@@ -523,6 +524,1074 @@ function readEncounterMarks(encId) {
   } finally { try { db.close(); } catch (e) {} }
 }
 
+// ---------- 单场深度分析 ----------
+// 数据来源：encounters.db 的 encounter_final_state（战斗结束后的汇总）+ 本地角色面板（own-inspections）。
+// 原则：有数据就生成，缺哪块就留空返回，前端按字段决定显示哪些板块，不硬凑。
+const analysisCache = new Map();
+const ANALYSIS_CACHE_MAX = 12;
+
+// 图标文件名清单（技能图标和增益图标在同一个目录下）
+let iconFilesCache = null;
+function iconFileOk(f) {
+  if (!f) return false;
+  if (!iconFilesCache) iconFilesCache = iconManifest().skills;
+  return iconFilesCache.has(String(f));
+}
+
+// ---------- 官方逐条归因（时间轴抓包） ----------
+// 游戏每约 1 秒回传一批 officialAnalysis：{受益玩家, 贡献者, 效果编号, 金额}，
+// 表示“这个贡献者的这个效果（如绘日、月隐、绘墨幽兰）给这个玩家的伤害加了多少”。
+// 文件在 runs/<run>/captures/truth_typed_event_tape_<run>.jsonl，按时间窗口切出场次。
+// 它和插件 supportIndicators 的总账完全对得上，属于游戏自己算的逐笔归因。
+const officialCache = new Map(); // encId -> { byBen } | null
+const officialRunIdx = new Map(); // runName -> { runId, dir, encTimes, files, byEnc }
+const OFFICIAL_RUN_IDX_MAX = 4;
+const OFFICIAL_RUN_IDX_VER = 2;
+const K_OFFICIAL = Buffer.from('officialAnalysis');
+const NLB = 0x0a;
+
+// 这场 run 里有哪些场次、各自的时间窗口（用来把官方逐条归因分到对应场次）
+function encounterWindowsForRun(runName) {
+  const out = [];
+  if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) return out;
+  let db;
+  try { db = new DatabaseSync(DB_FILE, { readOnly: true }); } catch (e) { return out; }
+  try {
+    const rows = db.prepare('SELECT id, started_at, closed_at, duration_seconds, run_dir FROM encounters WHERE run_dir LIKE ?').all('%' + runName + '%');
+    for (const e of rows) {
+      let rd = '';
+      try { rd = path.basename(String(e.run_dir || '').replace(/[\\/]+$/, '')); } catch (err) {}
+      if (rd !== runName) continue;
+      const t0 = Date.parse(e.started_at);
+      const t1 = Date.parse(e.closed_at) || (t0 + Math.max(0, Number(e.duration_seconds) || 0) * 1000);
+      if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) continue;
+      out.push({ id: String(e.id), startedAt: String(e.started_at), closedAt: e.closed_at == null ? '' : String(e.closed_at), lo: t0 - 2000, hi: t1 + 8000 });
+    }
+    out.sort(function (a, b) { return a.lo - b.lo; });
+  } catch (e) {}
+  finally { try { db.close(); } catch (e) {} }
+  return out;
+}
+
+function addOfficialEvent(cell, ben, eff, cont, amt, cat) {
+  let perBen = cell[ben];
+  if (!perBen) perBen = cell[ben] = {};
+  const c = perBen[eff];
+  if (!c) {
+    perBen[eff] = { amt: amt, conts: cont ? Object.assign({}, { [cont]: amt }) : {}, cat: cat };
+  } else {
+    c.amt += amt;
+    if (cont) c.conts[cont] = (c.conts[cont] || 0) + amt;
+  }
+}
+
+// 从一个位置往后增量读文件，抽出 officialAnalysis 的逐条归因，通过 onEvent 回调上报。
+// 返回读到最后一个完整换行的位置（末尾还没写完的半行不消费，下次接着读）。
+function scanOfficialFileRange(file, startOffset, onEvent) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch (e) { return startOffset; }
+  try {
+    let pos = startOffset;
+    let carry = Buffer.alloc(0);
+    const buf = Buffer.allocUnsafe(4 * 1024 * 1024);
+    for (;;) {
+      let n;
+      try { n = fs.readSync(fd, buf, 0, buf.length, pos); } catch (e) { break; }
+      if (!(n > 0)) break;
+      pos += n;
+      const data = carry.length ? Buffer.concat([carry, buf.subarray(0, n)]) : buf.subarray(0, n);
+      let ls = 0, nl;
+      while ((nl = data.indexOf(NLB, ls)) >= 0) {
+        const le = nl;
+        if (le > ls) {
+          const lineBuf = data.subarray(ls, le);
+          if (lineBuf.indexOf(K_OFFICIAL) >= 0) {
+            let o = null;
+            try { o = JSON.parse(lineBuf.toString('utf8')); } catch (e) {}
+            const ev = o && o.event;
+            if (ev && ev.kind === 'officialAnalysis') {
+              const t = Number(ev.capturedAtMs) || 0;
+              const entries = (ev.typedPayload && ev.typedPayload.entries) || [];
+              for (const x of entries) {
+                if (!x) continue;
+                const amt = Number(x.amount) || 0;
+                if (!(amt > 0)) continue;
+                const ben = x.beneficiarySourceId != null ? String(x.beneficiarySourceId) : '';
+                const eff = x.effectId != null ? String(x.effectId) : '';
+                if (!ben || !eff) continue;
+                const cont = x.contributorCharacterId != null ? String(x.contributorCharacterId) : (x.contributorSourceId != null ? 's' + x.contributorSourceId : '');
+                onEvent(t, ben, eff, cont, amt, x.category || '');
+              }
+            }
+          }
+        }
+        ls = nl + 1;
+      }
+      carry = ls < data.length ? Buffer.from(data.subarray(ls)) : Buffer.alloc(0);
+    }
+    return pos - carry.length;
+  } finally { try { fs.closeSync(fd); } catch (e) {} }
+}
+
+// 同一份记录文件只扫一次：直接按场次聚合好官方归因，按 run 缓存（每场几 KB，不再是几十 MB 的原始事件）。
+// 带每个文件已扫到的字节位置，文件变长只扫新尾巴；场次列表变了（新结算一场）就重扫这份 run。
+function loadOfficialRunIndex(runName, dir, files) {
+  const wins = encounterWindowsForRun(runName);
+  const encTimes = {};
+  for (const w of wins) encTimes[w.id] = w.startedAt + '|' + w.closedAt;
+  let idx = officialRunIdx.get(runName);
+  if (idx && idx.dir !== dir) idx = null;
+  if (idx) officialRunIdx.delete(runName);
+  if (!idx) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(CACHE_DIR, 'official_run_' + runName + '.json'), 'utf8'));
+      if (j && j.v === OFFICIAL_RUN_IDX_VER && j.runId === runName && j.dir === dir && j.files && j.byEnc) idx = j;
+    } catch (e) {}
+  }
+  if (idx && JSON.stringify(idx.encTimes || {}) !== JSON.stringify(encTimes)) idx = null;
+  if (!idx) idx = { v: OFFICIAL_RUN_IDX_VER, runId: runName, dir: dir, encTimes: encTimes, files: {}, byEnc: {} };
+  idx.v = OFFICIAL_RUN_IDX_VER; idx.runId = runName; idx.dir = dir; idx.encTimes = encTimes;
+  let changed = false;
+  const fset = new Set(files);
+  let reset = false;
+  for (const fn of Object.keys(idx.files)) if (!fset.has(fn)) reset = true;
+  for (const fn of files) {
+    const rec = idx.files[fn];
+    if (!rec) continue;
+    let st; try { st = fs.statSync(path.join(dir, fn)); } catch (e) { reset = true; break; }
+    if (st.size < rec.offset) { reset = true; break; }
+  }
+  if (reset) { idx.files = {}; idx.byEnc = {}; changed = true; }
+  for (const fn of files) {
+    const fp = path.join(dir, fn);
+    let st; try { st = fs.statSync(fp); } catch (e) { continue; }
+    let rec = idx.files[fn];
+    if (!rec) { rec = { offset: 0 }; idx.files[fn] = rec; changed = true; }
+    if (st.size > rec.offset) {
+      const newoff = scanOfficialFileRange(fp, rec.offset, function (t, ben, eff, cont, amt, cat) {
+        for (const w of wins) {
+          if (t < w.lo) break;
+          if (t <= w.hi) {
+            let cell = idx.byEnc[w.id];
+            if (!cell) cell = idx.byEnc[w.id] = {};
+            addOfficialEvent(cell, ben, eff, cont, amt, cat);
+          }
+        }
+      });
+      if (newoff !== rec.offset) { rec.offset = newoff; changed = true; }
+    }
+  }
+  if (changed) {
+    try { fs.writeFileSync(path.join(CACHE_DIR, 'official_run_' + runName + '.json'), JSON.stringify(idx)); } catch (e) {}
+  }
+  officialRunIdx.set(runName, idx);
+  while (officialRunIdx.size > OFFICIAL_RUN_IDX_MAX) officialRunIdx.delete(officialRunIdx.keys().next().value);
+  return idx;
+}
+
+function scanOfficialTape(encId, ex) {
+  if (!ex || !ex.run_dir || !ex.started_at || !ex.closed_at) return null;
+  const runName = path.basename(String(ex.run_dir).replace(/[\\/]+$/, ''));
+  let dir = null;
+  if (RUNS_DIR) { const d = path.join(RUNS_DIR, runName, 'captures'); if (fileExists(d)) dir = d; }
+  if (!dir) { const d = path.join(String(ex.run_dir), 'captures'); if (fileExists(d)) dir = d; }
+  if (!dir) return null;
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => /^truth_typed_event_tape_.+\.jsonl$/.test(f)).sort(); } catch (e) { return null; }
+  if (!files.length) return null;
+  // 已结算场次的数据不会再变，解析一次就写盘缓存；缓存目录可能被多份数据库共用，必须核对场次时间对得上才用
+  const ck = path.join(CACHE_DIR, 'official_' + encId + '.json');
+  try {
+    const ct = JSON.parse(fs.readFileSync(ck, 'utf8'));
+    if (ct && ct.id === encId && ct.startedAt === ex.started_at && ct.closedAt === ex.closed_at && ct.byBen && Object.keys(ct.byBen).length) return ct;
+  } catch (e) {}
+  const t0 = Date.parse(ex.started_at), t1 = Date.parse(ex.closed_at);
+  if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) return null;
+  const idx = loadOfficialRunIndex(runName, dir, files);
+  const cell = idx.byEnc[String(encId)];
+  if (!cell || !Object.keys(cell).length) return null;
+  const out = { id: encId, startedAt: ex.started_at, closedAt: ex.closed_at, byBen: cell };
+  try { fs.writeFileSync(ck, JSON.stringify(out)); } catch (e) {}
+  return out;
+}
+
+function loadOfficialByEnc(encId, ex) {
+  const key = String(encId);
+  if (officialCache.has(key)) return officialCache.get(key);
+  let out = null;
+  try { out = scanOfficialTape(encId, ex); } catch (e) { out = null; }
+  officialCache.set(key, out);
+  while (officialCache.size > 24) officialCache.delete(officialCache.keys().next().value);
+  return out;
+}
+
+const SLOT_CN = {
+  weapon: '武器', head: '头盔', upper_body: '上装', lower_body: '下装', hand: '手套', shoulder: '肩甲',
+  neck: '项链', ear1: '耳环 1', ear2: '耳环 2', finger1: '戒指 1', finger2: '戒指 2',
+  ability_stone: '能力石', bracelet: '手镯', bracer: '腕甲'
+};
+
+// 把插件保存的“自己角色面板”整理成页面要显示的字段
+function buildOwnProfile(o) {
+  const m = (o && o.modules) || {};
+  const pr = {};
+  if (o.capture && o.capture.capturedAt) pr.capturedAt = String(o.capture.capturedAt);
+  if (o.identity && o.identity.characterName) pr.name = String(o.identity.characterName);
+  if (m.baseStats && Number.isFinite(Number(m.baseStats.combatLevel))) pr.combatLevel = Number(m.baseStats.combatLevel);
+  const eq = [];
+  for (const e of (Array.isArray(m.equipment) ? m.equipment : [])) {
+    if (!e || !e.name) continue;
+    eq.push({
+      slot: SLOT_CN[e.slotName] || String(e.slotName || ''),
+      name: String(e.name),
+      il: e.itemLevel != null && Number.isFinite(Number(e.itemLevel)) ? Math.round(Number(e.itemLevel)) : null,
+      enh: e.enhancementLevel != null && Number.isFinite(Number(e.enhancementLevel)) ? Number(e.enhancementLevel) : null
+    });
+  }
+  if (eq.length) pr.equipment = eq;
+  const gm = new Map();
+  for (const g of (Array.isArray(m.gems) ? m.gems : [])) {
+    const nm = g && g.name ? String(g.name) : '';
+    if (!nm) continue;
+    gm.set(nm, (gm.get(nm) || 0) + 1);
+  }
+  if (gm.size) pr.gems = Array.from(gm.entries()).map(function (x) { return { name: x[0], n: x[1] }; });
+  if (m.cards && Array.isArray(m.cards.equipped)) pr.cards = m.cards.equipped.length;
+  if (m.engravings && Array.isArray(m.engravings.abilities)) pr.engravings = m.engravings.abilities.map(function (a) { return a && a.abilityId != null ? Number(a.abilityId) : 0; }).filter(Boolean).length;
+  if (m.arkPassive && Array.isArray(m.arkPassive.sections)) {
+    pr.ark = m.arkPassive.sections.map(function (s) {
+      return { spent: Number(s.spentPoints) || 0, avail: Number(s.availablePoints) || 0 };
+    });
+  }
+  return pr;
+}
+
+// 找本地最近一次抓到的“自己角色面板”（插件只在抓到角色面板时才会写这个文件，没有就返回 null）
+let ownProfCache = null; // { at, val }
+function loadOwnProfile() {
+  const now = Date.now();
+  if (ownProfCache && now - ownProfCache.at < 20000) return ownProfCache.val;
+  let val = null;
+  try {
+    const dir = BASE ? path.join(BASE, 'own-inspections') : '';
+    if (dir && fs.existsSync(dir)) {
+      const ds = fs.readdirSync(dir, { withFileTypes: true }).filter(function (d) { return d.isDirectory(); });
+      const items = [];
+      for (const d of ds) {
+        const p = path.join(dir, d.name, 'observation.json');
+        try { const st = fs.statSync(p); if (st.size > 200) items.push({ p: p, mt: st.mtimeMs }); } catch (e) {}
+      }
+      items.sort(function (a, b) { return b.mt - a.mt; });
+      for (const it of items.slice(0, 6)) {
+        try {
+          const o = JSON.parse(fs.readFileSync(it.p, 'utf8'));
+          if (o && o.modules && Array.isArray(o.modules.equipment) && o.modules.equipment.length) { val = buildOwnProfile(o); break; }
+        } catch (e) {}
+      }
+    }
+  } catch (e) { val = null; }
+  ownProfCache = { at: now, val: val };
+  return val;
+}
+
+function buildEncounterAnalysis(encId, ex, payload, rawRows) {
+  const num = function (v) { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  const r1 = function (v) { return Math.round(v * 10) / 10; };
+  const r3 = function (v) { return Math.round(v * 1000) / 1000; };
+  const pct100 = function (x) { return Math.round(Math.max(0, Math.min(1, x)) * 1000) / 10; };
+
+  const sm = payload.summary || {};
+  const disp = payload.display || {};
+  const markRes = readEncounterMarks(encId);
+  const markBySid = new Map(), markByName = new Map();
+  for (const m of (markRes && markRes.rows) || []) {
+    if (!m) continue;
+    if (m.sid) markBySid.set(String(m.sid), m);
+    if (m.name) markByName.set(String(m.name), m);
+  }
+
+  // ---- 玩家一览 ----
+  const players = [];
+  const bySid = new Map();
+  for (const r of rawRows) {
+    if (!r) continue;
+    const sid = r.sourceId != null ? String(r.sourceId) : '';
+    const rawName = r.playerName != null ? r.playerName : (r.sourceName != null ? r.sourceName : r.sourceLabel);
+    const name = rawName != null ? String(rawName).trim() : '';
+    if (!name && !sid) continue;
+    if (name.toLowerCase() === 'null') continue;
+    const mk = markBySid.get(sid) || markByName.get(name) || null;
+    const dmg = Math.max(0, num(r.totalDamage != null ? r.totalDamage : r.damage));
+    const il = r.itemLevel != null ? Number(r.itemLevel) : (r.gearScore != null ? Number(r.gearScore) : null);
+    const p = {
+      sid: sid, name: name, cls: r.classId != null ? Number(r.classId) : null,
+      role: mk ? mk.role : (r.isEsther === true ? 'npc' : (isSupportRow(r) ? 'support' : 'dps')),
+      share: mk ? mk.share : null,
+      teamCon: mk ? mk.teamCon : null,
+      raidCon: mk ? mk.raidCon : null,
+      il: il != null && Number.isFinite(il) ? r1(il) : null,
+      dmg: dmg,
+      dps: r1(num(r.dps)),
+      hits: num(r.hitCount), crits: num(r.critCount),
+      critRate: r.critRate != null && Number.isFinite(Number(r.critRate)) ? r3(Number(r.critRate)) : null,
+      addDmg: r.addDamage != null ? num(r.addDamage) : null,
+      hyper: r.hyperAwakeningDamage != null ? num(r.hyperAwakeningDamage) : null,
+      stagger: r.stagger != null ? num(r.stagger) : null,
+      counter: r.counterCount != null ? num(r.counterCount) : null,
+      block: r.blockCount != null ? num(r.blockCount) : null,
+      incap: r.incapacitatedCount != null ? num(r.incapacitatedCount) : null,
+      incapMs: r.incapacitatedMs != null ? num(r.incapacitatedMs) : null,
+      party: r.partyGroupIndex != null ? Number(r.partyGroupIndex) : null
+    };
+    players.push(p);
+    if (sid) bySid.set(sid, p);
+  }
+  players.sort(function (a, b) { return b.dmg - a.dmg; });
+  const totalAll = players.reduce(function (s, p) { return s + p.dmg; }, 0);
+  for (const p of players) if (p.share == null && p.role !== 'npc' && totalAll > 0) p.share = r3(p.dmg / totalAll);
+
+  // ---- 技能明细（每个玩家每个技能一行）----
+  const skills = [];
+  const ssr = Array.isArray(payload.sourceSkillRows) && payload.sourceSkillRows.length
+    ? payload.sourceSkillRows
+    : (Array.isArray(payload.displaySourceSkillRows) ? payload.displaySourceSkillRows : []);
+  for (const r of ssr) {
+    if (!r) continue;
+    const sid = r.sourceId != null ? String(r.sourceId) : '';
+    const p = bySid.get(sid);
+    if (!p) continue;
+    const dmg = Math.max(0, num(r.totalDamage));
+    const skId = r.skillId != null ? Number(r.skillId) : 0;
+    const hits = num(r.hitCount), casts = num(r.castCount);
+    if (!dmg && !hits && !casts) continue;
+    const nm = r.skillName != null ? String(r.skillName).trim() : '';
+    skills.push({
+      sid: sid, sk: skId,
+      name: nm || (skId === 0 ? '其他（未归类）' : ''),
+      icon: iconFileOk(r.skillIcon) ? String(r.skillIcon) : '',
+      dmg: dmg,
+      share: p.dmg > 0 ? r3(Math.min(1, dmg / p.dmg)) : 0,
+      dps: r1(num(r.dps)),
+      hits: hits, crits: num(r.critCount),
+      critRate: r.critRate != null && Number.isFinite(Number(r.critRate)) ? r3(Number(r.critRate)) : null,
+      casts: casts,
+      maxHit: num(r.maxDamage),
+      stagger: num(r.stagger),
+      back: r.backAttackRate != null && Number.isFinite(Number(r.backAttackRate)) ? r3(Number(r.backAttackRate)) : null,
+      front: r.frontAttackRate != null && Number.isFinite(Number(r.frontAttackRate)) ? r3(Number(r.frontAttackRate)) : null,
+      hyper: r.isHyperAwakening === true || undefined,
+      special: r.special === true || undefined
+    });
+  }
+  skills.sort(function (a, b) { return b.dmg - a.dmg; });
+
+  // 每个玩家的汇总：施放次数、最高单次、背击率 / 头击率（按各技能伤害加权）
+  const agg = new Map();
+  for (const s of skills) {
+    let a = agg.get(s.sid);
+    if (!a) { a = { casts: 0, wDmg: 0, backW: 0, frontW: 0, backHas: false, frontHas: false, maxHit: 0 }; agg.set(s.sid, a); }
+    a.casts += num(s.casts);
+    if (s.maxHit > a.maxHit) a.maxHit = s.maxHit;
+    if (s.dmg > 0) {
+      a.wDmg += s.dmg;
+      if (s.back != null) { a.backW += s.back * s.dmg; a.backHas = true; }
+      if (s.front != null) { a.frontW += s.front * s.dmg; a.frontHas = true; }
+    }
+  }
+  for (const p of players) {
+    const a = agg.get(p.sid);
+    p.casts = a ? a.casts : 0;
+    p.maxHit = a ? a.maxHit : 0;
+    p.backRate = a && a.wDmg > 0 && a.backHas ? r3(a.backW / a.wDmg) : null;
+    p.frontRate = a && a.wDmg > 0 && a.frontHas ? r3(a.frontW / a.wDmg) : null;
+    p.pos = (p.backRate || 0) >= (p.frontRate || 0) ? 'back' : 'front';
+  }
+
+  // ---- 增益覆盖 ----
+  const bs = payload.buffStats && typeof payload.buffStats === 'object' ? payload.buffStats : {};
+  const catalog = bs.buffCatalog && typeof bs.buffCatalog === 'object' ? bs.buffCatalog : {};
+  const bmeta = getBuffMeta();
+  function buffInfo(id) {
+    const key = String(id);
+    const c = catalog[key] || null;
+    const bm = bmeta[key] || null;
+    let icon = c && c.icon ? String(c.icon) : ((bm && bm[1]) || '');
+    if (!iconFileOk(icon)) icon = '';
+    return {
+      id: key,
+      name: (c && c.name ? String(c.name) : ((bm && bm[0]) || ('#' + key))),
+      icon: icon,
+      ug: (c && c.uniqueGroup ? String(c.uniqueGroup) : ''),
+      sup: !!(c && c.isSupportPartyBuff),
+      sub: (c && c.subCategory ? String(c.subCategory) : ''),
+      cat: (c && c.category ? String(c.category) : '')
+    };
+  }
+  // 每个玩家：他的伤害里有多少是在某个增益/减益生效时打出的
+  // 料理、宠物这类全程常驻的增益没有分析意义，直接跳过
+  const buffByPlayer = [];
+  if (Array.isArray(bs.bySource) && bs.bySource.length) {
+    const orderMap = new Map(players.map(function (p, i) { return [p.sid, i]; }));
+    for (const src of bs.bySource) {
+      if (!src) continue;
+      const p = bySid.get(String(src.sourceId));
+      if (!p || p.role === 'npc' || !(p.dmg > 0)) continue;
+      const merged = new Map();
+      for (const fld of ['buffedBy', 'debuffedBy']) {
+        const mp = src[fld];
+        if (!mp || typeof mp !== 'object') continue;
+        for (const k of Object.keys(mp)) {
+          const v = num(mp[k]);
+          if (v > 0) merged.set(k, (merged.get(k) || 0) + v);
+        }
+      }
+      const cand = Array.from(merged.entries())
+        .map(function (x) { return { key: x[0], covered: x[1], bi: buffInfo(x[0]) }; })
+        .filter(function (x) {
+          if (x.bi.sub === 'cook' || x.bi.sub === 'pet') return false;
+          // 输出职业身上常驻的“方舟被动”全队增益人人都有，不说明任何事，跳过
+          if (p.role !== 'support' && x.bi.sub === 'arkpassive') return false;
+          return true;
+        });
+      // 同一个 buff 可能对应多个编号（比如技能版和被动版同名），按名字合并只留覆盖最高的一条
+      const seen = new Map();
+      for (const x of cand) {
+        const ex = seen.get(x.bi.name);
+        if (!ex || x.covered > ex.covered) seen.set(x.bi.name, x);
+      }
+      const rows = Array.from(seen.values())
+        .sort(function (a, b) { return b.covered - a.covered; })
+        .slice(0, 10)
+        .map(function (x) {
+          return { id: x.bi.id, name: x.bi.name, icon: x.bi.icon, sup: x.bi.sup, sub: x.bi.sub, cat: x.bi.cat, covered: Math.round(x.covered), rate: pct100(x.covered / p.dmg) };
+        })
+        .filter(function (b) { return b.rate > 0; });
+      if (rows.length) buffByPlayer.push({ sid: p.sid, rows: rows });
+    }
+    buffByPlayer.sort(function (a, b) { return (orderMap.get(a.sid) || 0) - (orderMap.get(b.sid) || 0); });
+  }
+  // 每个施放者：他给的队伍增益覆盖了多少伤害（覆盖率分母 = 所在队伍总伤害；多个增益会重叠，不能相加）
+  const partyTotal = new Map();
+  if (Array.isArray(bs.parties)) {
+    for (const pt of bs.parties) {
+      if (pt && pt.partyGroupIndex != null) partyTotal.set(Number(pt.partyGroupIndex), num(pt.totalDamage));
+    }
+  }
+  const buffByCaster = [];
+  if (Array.isArray(bs.byCaster)) {
+    for (const c of bs.byCaster) {
+      if (!c) continue;
+      const sid = c.casterSourceId != null ? String(c.casterSourceId) : '';
+      const p = bySid.get(sid);
+      if (!p) continue;
+      const pt = partyTotal.get(Number(c.partyGroupIndex)) || 0;
+      const pb = c.partyBuffedBy && typeof c.partyBuffedBy === 'object' ? c.partyBuffedBy : {};
+      let cand = Object.keys(pb).map(function (k) { return { covered: num(pb[k]), bi: buffInfo(k) }; })
+        .filter(function (x) { return x.covered > 0; });
+      // 输出职业身上常挂着“方舟被动”类的全队常驻增益（战斗祝福 / 热情之舞之类），人人都有，不是他给的，跳过
+      if (p.role !== 'support') cand = cand.filter(function (x) { return x.bi.sub !== 'arkpassive'; });
+      const seen = new Map();
+      for (const x of cand) {
+        const ex = seen.get(x.bi.name);
+        if (!ex || x.covered > ex.covered) seen.set(x.bi.name, x);
+      }
+      const rows = Array.from(seen.values())
+        .sort(function (a, b) { return b.covered - a.covered; })
+        .slice(0, 8)
+        .map(function (x) {
+          return { id: x.bi.id, name: x.bi.name, icon: x.bi.icon, sup: x.bi.sup, sub: x.bi.sub, cat: x.bi.cat, covered: Math.round(x.covered), rate: pt > 0 ? pct100(x.covered / pt) : null };
+        });
+      if (!rows.length) continue;
+      const cov = num(c.partyBuffTotalDamage);
+      buffByCaster.push({
+        sid: sid, name: p.name, cls: p.cls, role: p.role,
+        covered: Math.round(cov), partyTotal: Math.round(pt),
+        rate: pt > 0 ? pct100(cov / pt) : null,
+        rows: rows
+      });
+    }
+    buffByCaster.sort(function (a, b) { return (b.covered || 0) - (a.covered || 0); });
+  }
+
+  // ---- 伤害来源拆解 ----
+  // 插件已经算好"每位辅助给某个玩家贡献了多少加成伤害"(supportIndicators.pairs)，
+  // 再把这位辅助的贡献按他各项增益的覆盖伤害 × 强度比例拆开（同一个人同一时间可以叠多个增益，所以是近似分配，合计与插件总账一致）。
+  // 数值依据：能从游戏增益表/描述直接读到的用原值（换算成“生效期间占总伤害的比例” x/(1+x)）；
+  // 攻击力加成的增益（绘日 / 解忧画卷 / 天籁之音等）不是固定的伤害百分比，
+  // 而是“加上施放者基本攻击力的若干成”，我们用本机 200 多场辅助贡献总账反推平均等效强度约 15%。
+  // 超觉醒类（米尔铭刻 319506）只加超觉醒技能，按等效 3% 算。
+  // 自身增益的增伤系数（从游戏增益表 SkillBuff.passiveoption 读出）：
+  // ap=攻击力提升 ev=进化型伤害提升 sd=技能伤害提升 crit=暴击率提升 cd=暴击伤害提升；数值是“生效期间”的增伤，不带覆盖率
+  const SELF_BD = {
+    '161201': {ap:0.06}, // 激怒
+    '190916': {sd:0.4}, // 抉择
+    '191542': {crit:0.03}, // 增加暴击率
+    '191826': {cd:0.5}, // 锋利牌刃
+    '192611': {cd:0.5}, // 锋利牌刃
+    '201618': {crit:0.06}, // 光之成长
+    '220307': {ap:0.2}, // 进攻准备
+    '220801': {crit:0.02}, // 勇猛咆哮
+    '221229': {ap:0.3}, // 进攻准备
+    '221604': {ap:0.2}, // 进攻准备
+    '242460': {ap:0.06}, // 队伍：斗志强化
+    '260401': {crit:0.15}, // 混沌
+    '314109': {cd:0.25}, // 独享画卷
+    '341706': {crit:0.02}, // 恋歌功法
+    '357588': {ap:0.06}, // 队伍：斗志强化
+    '460501': {crit:0.2}, // 鬼神化
+    '500236': {crit:0.3,cd:0.55}, // 燃烧
+    '521709': {ap:0.009}, // 肾上腺素
+    '521710': {ap:0.009}, // 肾上腺素
+    '521711': {ap:0.009}, // 肾上腺素
+    '521712': {ap:0.009}, // 肾上腺素
+    '521713': {ap:0.009}, // 肾上腺素
+    '521732': {ap:0.0138}, // 肾上腺素
+    '521733': {ap:0.0138}, // 肾上腺素
+    '521749': {ap:0.015}, // 肾上腺素
+    '521750': {ap:0.015}, // 肾上腺素
+    '521751': {ap:0.015}, // 肾上腺素
+    '521752': {ap:0.015}, // 肾上腺素
+    '521753': {ap:0.015}, // 肾上腺素
+    '521769': {ap:0.0173}, // 肾上腺素
+    '521770': {ap:0.0173}, // 肾上腺素
+    '521771': {ap:0.0173}, // 肾上腺素
+    '521772': {ap:0.0173}, // 肾上腺素
+    '521773': {ap:0.0173}, // 肾上腺素
+    '521790': {ap:0.0185}, // 肾上腺素
+    '521793': {ap:0.0185}, // 肾上腺素
+    '521809': {crit:0.14}, // 振奋感
+    '521810': {crit:0.155}, // 振奋感
+    '521811': {crit:0.17}, // 振奋感
+    '521812': {crit:0.185}, // 振奋感
+    '521813': {crit:0.2}, // 振奋感
+    '521832': {crit:0.185}, // 振奋感
+    '521833': {crit:0.2}, // 振奋感
+    '521849': {crit:0.14}, // 振奋感
+    '521850': {crit:0.155}, // 振奋感
+    '521851': {crit:0.17}, // 振奋感
+    '521852': {crit:0.185}, // 振奋感
+    '521853': {crit:0.2}, // 振奋感
+    '521869': {crit:0.14}, // 振奋感
+    '521870': {crit:0.155}, // 振奋感
+    '521871': {crit:0.17}, // 振奋感
+    '521872': {crit:0.185}, // 振奋感
+    '521873': {crit:0.2}, // 振奋感
+    '521893': {crit:0.2}, // 振奋感
+    '522013': {ap:0.0054}, // 以太充能
+    '523413': {ap:0.116}, // 力量之珠
+    '523433': {ap:0.128}, // 力量之珠
+    '523451': {ap:0.123}, // 力量之珠
+    '523453': {ap:0.131}, // 力量之珠
+    '523473': {ap:0.137}, // 力量之珠
+    '523493': {ap:0.14}, // 力量之珠
+    '523513': {crit:0.174}, // 闪光珠
+    '523533': {crit:0.192}, // 闪光珠
+    '523553': {crit:0.1965}, // 闪光珠
+    '523573': {crit:0.2055}, // 闪光珠
+    '523593': {crit:0.21}, // 闪光珠
+    '2000362': {ev:0.14}, // 热情之舞2
+    '2160050': {ap:0.24}, // 激怒
+    '2340904': {crit:0.2}, // 恋歌功法
+    '10080102': {crit:0.3}, // 暴走
+    '10080112': {crit:0.3}, // 暴走
+  };
+
+  // 自身增益的增伤系数（ap=攻击力 ev=进化型伤害 sd=技能伤害 crit=暴击率 cd=暴击伤害）：
+  // 优先从 buff_meta.json 读（build_meta.js 已把游戏增益表 SkillBuff.passiveoption 的增伤数值写进去了），
+  // 这样新版本新增的增益不用再手写；读不到才退回下面这张手写表。
+  function selfStrength(id) {
+    const bm = bmeta[String(id)];
+    const st = bm && bm[4];
+    if (st && typeof st === 'object' && Object.keys(st).length) return st;
+    return SELF_BD[String(id)] || null;
+  }
+
+  const BD_STRENGTH = {
+    '314010': 0.15,   // 绘日（攻击力加成）实测等效增伤
+    '314181': 0.15,   // 解忧画卷（攻击力加成）
+    '314184': 0.15,   // 解忧画卷（另一档编号）
+    '310506': 0.1071, // 月隐 12%
+    '310509': 0.1071, // 月隐 12%（另一档编号）
+    '319506': 0.03,   // 米尔铭刻（超觉醒）20%，只作用于超觉醒技能
+    '319503': 0.0909, // 米尔铭刻 10%
+    '314260': 0.0909, // 水墨印记 10%
+    '608243000': 0.0291, // 烙印痕迹 3%
+    '605100062': 0.0206, // 腐蚀 2.1%
+    '605100061': 0.0206, // 腐蚀 2.1%（另一档编号）
+    '605100063': 0.0206, // 腐蚀 2.1%（另一档编号）
+    // 队友给的减益 / 团队增益（不是辅助，但也让伤害变高）
+    '161210': 0.0566, // 队伍：伤害增幅 6%
+    '493103': 0.0566, // 队伍：伤害增幅 6%（方舟被动）
+    '340810': 0.0909, // 弱点击破 10%
+    '381203': 0.0909, // 队伍：暴露弱点 10%
+    '180111': 0.0566, // 队伍：破甲 6%
+    '32240': 0.1667 // 破坏防御（手雷）约 20%
+  };
+  // 每个施放者给全队挂了哪些增益（用来判断某个增益是谁给的；同职业两个辅助都挂同一种时按全队覆盖比例分）
+  const casterMaps = new Map();
+  const buffPartyTot = new Map();
+  if (Array.isArray(bs.byCaster)) {
+    for (const c of bs.byCaster) {
+      if (!c) continue;
+      const cs = c.casterSourceId != null ? String(c.casterSourceId) : '';
+      if (!cs) continue;
+      const m = {};
+      // 覆盖统计按“队伍”分开：每个队伍的辅助覆盖只算给本队（两队合计会把本队辅助的加成压一半）
+      const pk = c.partyGroupIndex != null ? String(c.partyGroupIndex) : '';
+      m.party = pk;
+      for (const fld of ['partyBuffedBy', 'partyDebuffedBy']) {
+        m[fld] = (c[fld] && typeof c[fld] === 'object') ? c[fld] : {};
+        for (const k of Object.keys(m[fld])) {
+          const v = num(m[fld][k]);
+          if (v > 0) {
+            const kk = k + '|' + pk;
+            buffPartyTot.set(kk, (buffPartyTot.get(kk) || 0) + v);
+          }
+        }
+      }
+      casterMaps.set(cs, m);
+    }
+  }
+  const srcCov = new Map();
+  if (Array.isArray(bs.bySource)) for (const s of bs.bySource) if (s) srcCov.set(String(s.sourceId), s);
+  // 辅助这一侧：认识具体数值的用数值，其余辅助增益按类别给一个保守的等效强度（只影响同一辅助内部几项之间的分配比例）
+  function supportWeight(k) {
+    if (k === '32240') return 0;
+    if (BD_STRENGTH[k]) return BD_STRENGTH[k];
+    const c = catalog[k] || {};
+    if (c.subCategory === 'battleitem' || c.subCategory === 'cook' || c.subCategory === 'pet') return 0;
+    if (c.buffType === 'attack_power_amplify') return 0.15;
+    if (c.isSupportPartyBuff === true || c.subCategory === 'supportbuff') return 0.07;
+    if (c.buffType === 'instant_stat_amplify' || c.buffType === 'skill_damage_amplify') return 0.05;
+    return 0;
+  }
+  // 队友 / 自身给的增伤、易伤类增益的强度：固定表里有的用固定值，没有就按减益名字给保守值（增伤 6%、破甲 6%、暴露弱点 / 弱点击破 10%）
+  function debuffStrength(k) {
+    if (BD_STRENGTH[k]) return BD_STRENGTH[k];
+    const c = catalog[k] || {};
+    const nm = String(c.name || '').replace(/<[^>]+>/g, '');
+    if (c.buffType !== 'instant_stat_amplify' && c.buffType !== 'skill_damage_amplify' && c.buffType !== 'directional_attack_amplify') return 0;
+    if (/腐蚀化/.test(nm)) return 0.1071;
+    if (/破甲|减少防御力/.test(nm)) return 0.0566;
+    if (/暴露弱点|弱点暴露/.test(nm)) return 0.0909;
+    if (/弱点击破/.test(nm)) return 0.0909;
+    if (/伤害增幅/.test(nm)) return 0.0566;
+    if (/斗志强化/.test(nm)) return 0.0566;
+    return 0.06;
+  }
+  // 全团共享的手雷类减益（黑暗手雷「破坏防御」等）：一个人丢、全团谁都能吃到，跟丢的人在哪一队、是不是辅助无关。
+  // 插件按“谁丢的”分时段记录覆盖（各施放者的覆盖互不重叠，加总 = 整段覆盖），
+  // 所以这里把所有施放者（自己 / 队友 / 别的队 / 辅助）的覆盖加总合并成一项，归「全团共享」，不再按施放者拆成自身 / 队友。
+  function commonDebuffStrength(k) {
+    const c = catalog[k] || {};
+    if (c.subCategory !== 'battleitem' || c.category !== 'debuff') return 0;
+    if (k === '32240' || k === '32246') return BD_STRENGTH['32240'];
+    const nm = String(c.name || '').replace(/<[^>]+>/g, '');
+    if (/破坏防御/.test(nm)) return BD_STRENGTH['32240'];
+    return 0;
+  }
+  const siPairs = (bs.supportIndicators && Array.isArray(bs.supportIndicators.pairs)) ? bs.supportIndicators.pairs : [];
+  const bdAgg = new Map();
+  for (const pr of siPairs) {
+    if (!pr) continue;
+    const t = String(pr.targetSourceId || ''), c = String(pr.contributorSourceId || '');
+    const amt = num(pr.amount);
+    if (!t || !c || !(amt > 0)) continue;
+    const p = bySid.get(t);
+    if (!p || p.role === 'npc' || !(p.dmg > 0)) continue;
+    const src = srcCov.get(t);
+    const cm = casterMaps.get(c);
+    if (!src || !cm) continue;
+    const caster = bySid.get(c);
+    const casterName = caster ? caster.name : '辅助';
+    let st = bdAgg.get(t);
+    if (!st) { st = { bonus: 0, items: new Map() }; bdAgg.set(t, st); }
+    st.bonus += amt;
+    const aggName = new Map();
+    // 自身吃到的增益：同队有两个同职业辅助时，按该施放者在本队的覆盖占比折算到这个人身上
+    const bmp = src.buffedBy && typeof src.buffedBy === 'object' ? src.buffedBy : {};
+    for (const k of Object.keys(bmp)) {
+      const v = num(bmp[k]), w = supportWeight(k);
+      if (!(v > 0) || !w) continue;
+      const mine = num(cm.partyBuffedBy[k]), all = buffPartyTot.get(k + '|' + cm.party) || 0;
+      if (!(mine > 0) || !(all > 0)) continue;
+      const bi = buffInfo(k);
+      const cur = aggName.get(bi.name);
+      const ww = v * (mine / all) * w;
+      if (cur) { cur.w += ww; if (!cur.bi.icon && bi.icon) cur.bi = bi; }
+      else aggName.set(bi.name, { bi: bi, w: ww });
+    }
+    // 减益：有逐施放者的精确覆盖就用精确值
+    const dmp = src.debuffedBy && typeof src.debuffedBy === 'object' ? src.debuffedBy : {};
+    const dbc = src.debuffedByCaster && typeof src.debuffedByCaster === 'object' ? src.debuffedByCaster : {};
+    for (const k of Object.keys(dmp)) {
+      const v = num(dmp[k]), w = supportWeight(k);
+      if (!(v > 0) || !w) continue;
+      let vc = 0;
+      if (dbc[k] && typeof dbc[k] === 'object') vc = num(dbc[k][c]);
+      else {
+        const mine = num(cm.partyDebuffedBy[k]), all = buffPartyTot.get(k + '|' + cm.party) || 0;
+        vc = (mine > 0 && all > 0) ? v * (mine / all) : 0;
+      }
+      if (!(vc > 0)) continue;
+      const bi = buffInfo(k);
+      const cur = aggName.get(bi.name);
+      const ww = vc * w;
+      if (cur) { cur.w += ww; if (!cur.bi.icon && bi.icon) cur.bi = bi; }
+      else aggName.set(bi.name, { bi: bi, w: ww });
+    }
+    const list = Array.from(aggName.values());
+    const wSum = list.reduce(function (s, x) { return s + x.w; }, 0);
+    const put = function (key, name, icon, sub, cat, dmg) {
+      const ex = st.items.get(key);
+      if (ex) ex.dmg += dmg;
+      else st.items.set(key, { name: name, icon: icon, src: casterName, srcSid: c, sub: sub, cat: cat, dmg: dmg });
+    };
+    if (wSum > 0) {
+      for (const x of list) put(x.bi.name + '|' + c, x.bi.name, x.bi.icon, x.bi.sub, x.bi.cat, amt * x.w / wSum);
+    } else {
+      put('__other|' + c, '其它加成', '', '', '', amt);
+    }
+  }
+  // 队友给的减益 / 团队增益（不是辅助，但也让伤害变高）：同一种增益只取覆盖最高的那位施放者，按强度依次从剩余伤害里折算，避免重叠重复相加
+  const supByTarget = new Map();
+  for (const pr of siPairs) {
+    if (!pr || pr.targetSourceId == null) continue;
+    const t = String(pr.targetSourceId);
+    if (!supByTarget.has(t)) supByTarget.set(t, new Set());
+    supByTarget.get(t).add(String(pr.contributorSourceId || ''));
+  }
+  const mateByTarget = new Map();
+  // 自己给自己（以及全队）挂的增减益：比如输出职业自己的「队伍：伤害增幅」「破甲」「弱点暴露」「烙印痕迹」，
+  // 这些只出现在 debuffedByCaster 里（不在 buffedBySelf 里），以前按“自己不算队友”直接扔掉，现在归到自身增益
+  const selfDebuffByTarget = new Map();
+  // 全团共享的手雷类减益（破坏防御）：所有人（含跨队、辅助）的覆盖加总，合并成一项
+  const commonDebuffByTarget = new Map();
+  // 全队所有辅助（自己队的 + 另一队的）：另一队辅助的减益不算进这个人的“队友加成”，
+  // 插件自己的辅助贡献总账（supportIndicators）也只把同队辅助的加成算给这个人。
+  const supIds = new Set();
+  for (const x of players) if (x && x.role === 'support' && x.sid) supIds.add(x.sid);
+  if (Array.isArray(bs.byCaster)) for (const c of bs.byCaster) if (c && c.isSupport === true && c.casterSourceId != null) supIds.add(String(c.casterSourceId));
+  for (const p of players) {
+    if (!p || p.role === 'npc' || !(p.dmg > 0)) continue;
+    const src = srcCov.get(p.sid);
+    const dbc = src && src.debuffedByCaster && typeof src.debuffedByCaster === 'object' ? src.debuffedByCaster : null;
+    if (!dbc) continue;
+    const sups = supByTarget.get(p.sid) || new Set();
+    const mm = new Map();
+    const sdm = new Map();
+    const cmm = new Map();
+    for (const k of Object.keys(dbc)) {
+      if (!dbc[k] || typeof dbc[k] !== 'object') continue;
+      const cw = commonDebuffStrength(k);
+      if (cw) {
+        let tot = 0;
+        for (const cid of Object.keys(dbc[k])) { const vv = num(dbc[k][cid]); if (vv > 0) tot += vv; }
+        if (!(tot > 0)) continue;
+        const bi = buffInfo(k);
+        const ex = cmm.get(bi.name);
+        if (!ex || tot > ex.cov) cmm.set(bi.name, { k: k, cov: tot, bi: bi, c: cw });
+        continue;
+      }
+      const w = debuffStrength(k);
+      if (!w) continue;
+      const bi = buffInfo(k);
+      // 同一种增益/减益（同一个 uniqueGroup）只取覆盖最高的那一次；不同职业各自带的同名“队伍：伤害增幅”是不同的组，可以同时生效
+      const gkey = bi.ug || bi.name;
+      for (const cid of Object.keys(dbc[k])) {
+        const vc = num(dbc[k][cid]);
+        if (!(vc > 0)) continue;
+        if (cid === p.sid) {
+          // 辅助自己的减益已经算在官方归因里，不重复加
+          if (p.role === 'support') continue;
+          const exs = sdm.get(gkey);
+          if (!exs || vc > exs.vc) sdm.set(gkey, { k: k, vc: vc, bi: bi, c: w });
+          continue;
+        }
+        if (sups.has(cid) || supIds.has(cid)) continue;
+        const caster = bySid.get(cid);
+        if (!caster || caster.role === 'npc' || caster.role === 'support') continue;
+        // 只算同队队友：别的队伍的输出给的减益 / 团队增益不算这个人的加成
+        if (p.party != null && caster.party != null && Number(caster.party) !== Number(p.party)) continue;
+        const ex = mm.get(gkey + '|' + cid);
+        if (!ex || vc > ex.vc) mm.set(gkey + '|' + cid, { k: k, vc: vc, bi: bi, caster: caster, c: w });
+      }
+    }
+    if (mm.size) mateByTarget.set(p.sid, mm);
+    if (sdm.size) selfDebuffByTarget.set(p.sid, sdm);
+    if (cmm.size) commonDebuffByTarget.set(p.sid, cmm);
+  }
+  // 自己给自己的增伤增益（职业增幅、刻印、方舟被动等）：buffedBySelf 里的逐项覆盖 + 增益表的增伤数值
+  const selfByTarget = new Map();
+  // 辅助职业的方舟被动队伍增益（如战斗祝福、热情之舞）：插件标了 isSupportPartyBuff，虽然抓包里施放者写的是本人，实际是辅助给的，记到同队辅助头上
+  const supEstByTarget = new Map();
+  const supByParty = new Map();
+  for (const x of players) {
+    if (x && x.role === 'support' && x.sid) {
+      const pk = x.party != null ? String(x.party) : '';
+      if (!supByParty.has(pk)) supByParty.set(pk, x);
+    }
+  }
+  for (const p of players) {
+    if (!p || p.role === 'npc' || !(p.dmg > 0)) continue;
+    const src = srcCov.get(p.sid);
+    const bself = src && src.buffedBySelf && typeof src.buffedBySelf === 'object' ? src.buffedBySelf : null;
+    if (!bself) continue;
+    const crit = p.critRate != null && p.critRate > 0.05 && p.critRate < 1 ? p.critRate : 0.65;
+    const kCrit = 1 / (1 + crit);        // 每 1% 暴击率折合成的增伤（暴击按 2 倍伤害算）
+    const kCd = crit / (1 + crit);       // 每 1% 暴击伤害折合成的增伤
+    const mySup = p.role !== 'support' ? (supByParty.get(p.party != null ? String(p.party) : '') || null) : null;
+    const mm = new Map();
+    const sm = new Map();
+    for (const k of Object.keys(bself)) {
+      const v = num(bself[k]); if (!(v > 0)) continue;
+      const s = selfStrength(k); if (!s) continue;
+      const c = (s.ap || 0) + (s.ev || 0) + (s.sd || 0) + (s.crit || 0) * kCrit + (s.cd || 0) * kCd;
+      if (!(c > 0)) continue;
+      const bi = buffInfo(k);
+      const cc = catalog[k] || {};
+      // 料理、宠物这类常驻增益没有分析意义，跳过（战斗药水是玩家自己喝的实际增伤，保留）
+      if (bi.sub === 'cook' || bi.sub === 'pet') continue;
+      const toSup = !!(mySup && cc.isSupportPartyBuff === true);
+      const dst = toSup ? sm : mm;
+      const ex = dst.get(bi.name);
+      if (!ex || v > ex.vc) dst.set(bi.name, { k: k, vc: v, bi: bi, c: c, caster: toSup ? mySup : null });
+    }
+    if (mm.size) selfByTarget.set(p.sid, mm);
+    if (sm.size) supEstByTarget.set(p.sid, sm);
+  }
+  // 官方逐条归因：有就用它做辅助分项（按效果逐项、精确），没有才退回上面的估算
+  const official = loadOfficialByEnc(encId, ex);
+  const skMeta = getSkillMeta();
+  const charToSid = new Map();
+  for (const r of rawRows) if (r && r.characterId != null && r.sourceId != null) charToSid.set(String(r.characterId), String(r.sourceId));
+  function officialItemsFor(p) {
+    if (!official || !official.byBen) return null;
+    const eo = official.byBen[p.sid];
+    if (!eo) return null;
+    const merged = new Map();
+    for (const effId of Object.keys(eo)) {
+      const v = eo[effId]; const amt = num(v.amt);
+      if (!(amt > 0)) continue;
+      const mt = skMeta[effId] || null;
+      const nm = mt && mt[0] ? String(mt[0]) : ('#' + effId);
+      const ic = mt && mt[1] && iconFileOk(mt[1]) ? String(mt[1]) : '';
+      // 这项效果主要是哪个辅助给的
+      let topC = '', topA = -1;
+      for (const cid of Object.keys(v.conts || {})) { const a = num(v.conts[cid]); if (a > topA) { topA = a; topC = cid; } }
+      const csid = charToSid.get(topC) || '';
+      const cp = bySid.get(csid);
+      const k = nm + '|' + csid;
+      const ex2 = merged.get(k);
+      if (ex2) ex2.dmg += amt;
+      else merged.set(k, { name: nm, icon: ic, src: cp ? cp.name : '辅助', srcSid: csid, sub: 'supportbuff', cat: 'buff', dmg: amt });
+    }
+    const list = Array.from(merged.values());
+    return list.length ? list : null;
+  }
+  for (const p of players) {
+    const st = bdAgg.get(p.sid);
+    const mm = mateByTarget.get(p.sid);
+    const smm = selfByTarget.get(p.sid);
+    const sem = supEstByTarget.get(p.sid);
+    const cmm = commonDebuffByTarget.get(p.sid);
+    const offItems = officialItemsFor(p);
+    if ((!st || !st.bonus) && !mm && !smm && !sem && !cmm && !offItems) continue;
+    if (!(p.dmg > 0)) continue;
+    let bonus = st ? Math.min(p.dmg, Math.round(st.bonus)) : 0;
+    if (!st && offItems) bonus = Math.min(p.dmg, Math.round(offItems.reduce(function (s, x) { return s + x.dmg; }, 0)));
+    const items = [];
+    if (offItems) {
+      // 合计对齐插件总账（正常完全一致；差一点时按比例缩放，保证三项相加 = 总伤害）
+      const sum = offItems.reduce(function (s, x) { return s + x.dmg; }, 0);
+      if (sum > 0 && Math.abs(sum - bonus) > 1) {
+        const f = bonus / sum;
+        for (const x of offItems) x.dmg = Math.round(x.dmg * f);
+      }
+      for (const x of offItems) {
+        if (x.dmg > 0) items.push({ name: x.name, icon: x.icon, src: x.src, srcSid: x.srcSid, sub: x.sub, cat: x.cat, dmg: x.dmg, share: r3(x.dmg / p.dmg) });
+      }
+    } else if (st) {
+      for (const x of st.items.values()) {
+        items.push({ name: x.name, icon: x.icon, src: x.src, srcSid: x.srcSid, sub: x.sub, cat: x.cat, dmg: Math.round(x.dmg), share: r3(x.dmg / p.dmg) });
+      }
+    }
+    let pool = p.dmg - bonus;
+    // 自身增益 + 辅助被动估算 + 队友增益：每项先算“覆盖率 × 生效期间等效增伤”= eff，
+    // 再按乘算模型分摊：基础伤害 = 剩余伤害 ÷ Π(1+eff)，每项贡献取 Shapley 值（对所有先后顺序取平均）。
+    // 游戏里各类增伤本来就是相乘的，这样不依赖排序，也不会把后面的项越扣越少。
+    const entries = [];
+    if (smm) {
+      for (const e of smm.values()) {
+        const f = Math.max(0, Math.min(1, e.vc / p.dmg));
+        const eff = Math.min(0.95, f * e.c);
+        if (eff > 0.003) entries.push({ eff: eff, self: true, bi: e.bi, caster: p });
+      }
+    }
+    // 自己给自己挂的增减益（队伍：伤害增幅 / 破甲 / 弱点暴露 等）
+    const sdm = selfDebuffByTarget.get(p.sid);
+    if (sdm) {
+      for (const e of sdm.values()) {
+        const f = Math.max(0, Math.min(1, e.vc / p.dmg));
+        const eff = Math.min(0.95, f * e.c);
+        if (!(eff > 0.003)) continue;
+        let dup = null;
+        for (const ent of entries) if (ent.self && ent.bi.name === e.bi.name) { dup = ent; break; }
+        if (dup) { if (eff > dup.eff) dup.eff = eff; }
+        else entries.push({ eff: eff, self: true, bi: e.bi, caster: p });
+      }
+    }
+    if (sem) {
+      for (const e of sem.values()) {
+        const f = Math.max(0, Math.min(1, e.vc / p.dmg));
+        const eff = Math.min(0.95, f * e.c);
+        if (eff > 0.003) entries.push({ eff: eff, self: false, supEst: true, bi: e.bi, caster: e.caster });
+      }
+    }
+    if (mm) {
+      for (const e of mm.values()) {
+        const f = Math.max(0, Math.min(1, e.vc / p.dmg));
+        const eff = Math.min(0.95, f * e.c);
+        if (eff > 0.003) entries.push({ eff: eff, self: false, bi: e.bi, caster: e.caster });
+      }
+    }
+    // 全团共享的手雷减益（破坏防御）：覆盖 = 所有施放者覆盖之和，只算一项
+    if (cmm) {
+      for (const e of cmm.values()) {
+        const f = Math.max(0, Math.min(1, e.cov / p.dmg));
+        const eff = Math.min(0.95, f * e.c);
+        if (eff > 0.003) entries.push({ eff: eff, self: false, common: true, bi: e.bi, caster: null });
+      }
+    }
+    const estItems = [];
+    if (entries.length && pool > 0) {
+      // 多项式 poly[k] = Π(1 + t·eff_i) 中 t^k 的系数，poly(1) 就是全部估算项叠起来的倍率
+      let poly = [1];
+      for (const e of entries) {
+        const nx = new Array(poly.length + 1).fill(0);
+        for (let k = 0; k < poly.length; k++) { nx[k] += poly[k]; nx[k + 1] += poly[k] * e.eff; }
+        poly = nx;
+      }
+      let factor = 0;
+      for (const c of poly) factor += c;
+      const base = pool / factor;
+      for (const e of entries) {
+        // 去掉自己后的乘积 Q(t) = poly(t) / (1 + t·eff)，贡献 = base · eff · ∫₀¹ Q(t) dt
+        const q = new Array(poly.length - 1);
+        q[0] = poly[0];
+        for (let k = 1; k < q.length; k++) q[k] = poly[k] - q[k - 1] * e.eff;
+        let integ = 0;
+        for (let k = 0; k < q.length; k++) integ += q[k] / (k + 1);
+        const dmg = Math.round(e.eff > 0 ? base * e.eff * integ : 0);
+        if (!(dmg > 0)) continue;
+        const it = { name: e.bi.name, icon: e.bi.icon, src: e.common ? '全团共享' : (e.self ? p.name : e.caster.name), srcSid: e.common ? '' : (e.self ? p.sid : e.caster.sid), sub: e.bi.sub, cat: e.bi.cat, dmg: dmg, share: r3(dmg / p.dmg) };
+        if (e.self) it.self = true;
+        else if (e.supEst) it.supEst = true;
+        else if (e.common) it.common = true;
+        else it.mate = true;
+        estItems.push(it);
+      }
+    }
+    for (const it of estItems) items.push(it);
+    // 基础伤害 = 剩余伤害 − 各项估算贡献（四舍五入后补齐，保证三项相加正好等于总伤害）
+    const estSum = estItems.reduce(function (s, x) { return s + x.dmg; }, 0);
+    const own = Math.max(0, Math.round(pool) - estSum);
+    const mate = Math.max(0, p.dmg - bonus - own);
+    const clean = items.filter(function (x) { return x.dmg > 0; }).sort(function (a, b) { return b.dmg - a.dmg; });
+    p.bd = { own: own, bonus: bonus, mate: mate, items: clean, off: !!offItems };
+  }
+
+  // ---- 自己的角色面板（有才返回；并且要跟这一场的本地玩家对得上）----
+  let self = loadOwnProfile();
+  if (self) {
+    const ss = payload.selfSummary || {};
+    const myName = ss.localPlayerName != null ? String(ss.localPlayerName).trim() : '';
+    if (self.name && myName && self.name.toLowerCase() !== 'null' && self.name !== myName) self = null;
+  }
+  if (self) {
+    const ss = payload.selfSummary || {};
+    const my = players.find(function (p) {
+      return (ss.localSourceId != null && p.sid === String(ss.localSourceId)) || (ss.localPlayerName && p.name === String(ss.localPlayerName));
+    });
+    self = Object.assign({}, self, { il: my && my.il != null ? my.il : null });
+  }
+
+  const overview = {
+    boss: ex.boss_name || sm.bossName || '',
+    raid: ex.raid_name || sm.bossRaidName || '',
+    gate: ex.gate_name || sm.bossGateName || '',
+    diff: ex.boss_difficulty || sm.bossDifficulty || '',
+    bossOnly: disp.bossOnly === true || sm.bossOnly === true || undefined,
+    durS: Math.round(num(sm.durationMs) / 1000 || num(ex.duration_seconds)),
+    total: Math.round(num(sm.totalDamage) || totalAll),
+    dps: Math.round(num(sm.dps)),
+    hits: Math.round(num(sm.hitCount)),
+    critRate: sm.critRate != null && Number.isFinite(Number(sm.critRate)) ? r3(Number(sm.critRate)) : null,
+    players: players.length
+  };
+
+  const selfSum = payload.selfSummary || {};
+  const localName = selfSum.localPlayerName != null ? String(selfSum.localPlayerName).trim() : '';
+
+  return {
+    id: encId, empty: false,
+    overview: overview,
+    players: players,
+    skills: skills,
+    buffByPlayer: buffByPlayer,
+    buffByCaster: buffByCaster,
+    localName: localName || null,
+    self: self || null
+  };
+}
+
+function readEncounterAnalysis(encId) {
+  if (analysisCache.has(encId)) return analysisCache.get(encId);
+  let result;
+  if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) {
+    result = { id: encId, empty: true, error: '没有找到官方插件的战绩数据库。' };
+  } else {
+    let db;
+    try {
+      db = new DatabaseSync(DB_FILE, { readOnly: true });
+      let ex = null;
+      try {
+        ex = db.prepare(
+          'SELECT id, boss_name, gate_name, raid_name, boss_difficulty, duration_seconds, started_at, closed_at, run_dir FROM encounters WHERE id = ?'
+        ).get(encId);
+      } catch (e0) {
+        ex = db.prepare(
+          'SELECT id, boss_name, gate_name, raid_name, boss_difficulty, duration_seconds FROM encounters WHERE id = ?'
+        ).get(encId);
+      }
+      if (!ex) result = { id: encId, empty: true, error: '没有这个场次。' };
+      else {
+        let payload = null;
+        try {
+          const f = db.prepare('SELECT payload_json FROM encounter_final_state WHERE encounter_row_id = ?').get(encId);
+          if (f && f.payload_json) payload = JSON.parse(f.payload_json);
+        } catch (e) { payload = null; }
+        let rawRows = [];
+        if (payload) {
+          if (Array.isArray(payload.uiRows) && payload.uiRows.length) rawRows = payload.uiRows;
+          else if (Array.isArray(payload.playerSnapshots) && payload.playerSnapshots.length) rawRows = payload.playerSnapshots;
+          else if (Array.isArray(payload.sourceTotals) && payload.sourceTotals.length) rawRows = payload.sourceTotals;
+        }
+        if (!payload || !rawRows.length) {
+          result = { id: encId, empty: true, error: '这一场官方记录里没有保存完整的战斗数据（战斗结束时的汇总缺失），所以生成不了分析。' };
+        } else {
+          result = buildEncounterAnalysis(encId, ex, payload, rawRows);
+        }
+      }
+    } catch (e) {
+      result = { id: encId, empty: true, error: '读取分析数据失败：' + String((e && e.message) || e) };
+    } finally { if (db) try { db.close(); } catch (e) {} }
+  }
+  analysisCache.set(encId, result);
+  while (analysisCache.size > ANALYSIS_CACHE_MAX) analysisCache.delete(analysisCache.keys().next().value);
+  return result;
+}
+
 // 技能元数据（由 tools/build_meta.js 从官方 Skill.json 生成）
 // 单文件版已内嵌在 exe 里；开发模式读 cache/skill_meta.json
 let skillMetaCache = null;
@@ -727,6 +1796,7 @@ const K_NAME = Buffer.from('"name":', 'latin1');
 const K_LANE = Buffer.from('"lane":"skillStart"', 'latin1');
 
 const jobs = new Map(); // runId -> job
+let lastUserActivityAt = Date.now(); // 用户最近一次发请求的时间（后台预热缓存时避开用户操作）
 // 增量解析用的中间状态：记录已经读到文件的哪个字节、以及累计的原始事件集合。
 // 插件在一场运行里会持续往同一个记录文件追加内容，文件变长时只读新追加的尾巴，
 // 不用从头再扫几百 MB。只放内存，服务重启后第一次会从头解析一遍。
@@ -825,7 +1895,7 @@ function scanRegion(region, ctx) {
   }
 }
 
-async function parseRun(runId) {
+async function parseRun(runId, opts) {
   const old = jobs.get(runId);
   if (old && old.running) return old;
   for (const [id, jb] of jobs) {
@@ -835,7 +1905,8 @@ async function parseRun(runId) {
   const job = {
     runId, running: true, phase: 'reading', percent: 0,
     readBytes: 0, totalBytes: 0, castsFound: 0,
-    startedAt: Date.now(), error: null, canceled: false
+    startedAt: Date.now(), error: null, canceled: false,
+    warm: !!(opts && opts.warm)
   };
   jobs.set(runId, job);
 
@@ -863,10 +1934,16 @@ async function parseRun(runId) {
     job.castsFound = ctx.casts.length;
     if (start > 0) job.percent = Math.min(99, Math.floor((start / total) * 100));
 
-    let read = start, lastTick = 0, carry = null;
-    const stream = fs.createReadStream(tape, { start: start, highWaterMark: 8 * 1024 * 1024 });
+    let read = start, consumed = start, lastTick = 0, carry = null;
+    const stream = fs.createReadStream(tape, { start: start, highWaterMark: job.warm ? 1024 * 1024 : 8 * 1024 * 1024 });
     for await (const chunk of stream) {
       if (job.canceled) {
+        // 被用户操作打断（或后台预热让位）：把已经解析到的位置记下来，下次从这里接着读，不白扫
+        if (consumed > start) {
+          runStates.delete(runId);
+          runStates.set(runId, { tape: tapes[tapes.length - 1], offset: consumed, ctx });
+          while (runStates.size > RUN_STATES_MAX) runStates.delete(runStates.keys().next().value);
+        }
         jobs.delete(runId);
         job.running = false; job.phase = 'canceled';
         return job;
@@ -882,6 +1959,9 @@ async function parseRun(runId) {
       } else {
         carry = Buffer.from(work);
       }
+      consumed = read - (carry ? carry.length : 0);
+      // 后台预热时让出事件循环，别卡住用户正在打开的页面
+      if (job.warm) await new Promise(function (r) { setTimeout(r, 0); });
       const now = Date.now();
       if (now - lastTick >= 100) {
         lastTick = now;
@@ -892,7 +1972,6 @@ async function parseRun(runId) {
       }
     }
     // 文件末尾还没写完的半行不消费：已解析到最后一个换行处，下次增量从这个位置重读
-    const consumed = read - (carry ? carry.length : 0);
     carry = null;
     job.readBytes = consumed;
     job.castsFound = ctx.casts.length;
@@ -1081,7 +2160,9 @@ function bootstrap() {
       dur: Number(e.duration_seconds) || Math.round((end - start) / 1000),
       rowCount: Number(e.row_count) || 0,
       runId,
-      cached: cacheValid(runId)
+      cached: cacheValid(runId),
+      localName: e.local_player_name != null ? String(e.local_player_name).trim() : '',
+      localClass: e.local_class_id != null && Number.isFinite(Number(e.local_class_id)) ? Number(e.local_class_id) : null
     });
   }
   if (!skillNamesCache) skillNamesCache = readSkillNames();
@@ -1120,6 +2201,7 @@ function sendBuffer(res, buf, type, cache) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    lastUserActivityAt = Date.now();
     const u = new URL(req.url, 'http://127.0.0.1');
     const p = decodeURIComponent(u.pathname);
 
@@ -1151,6 +2233,13 @@ const server = http.createServer(async (req, res) => {
       const eid = Number(mk[1]);
       if (!Number.isFinite(eid) || eid <= 0) return json(res, 400, { error: '场次编号不对' });
       return json(res, 200, readEncounterMarks(eid));
+    }
+
+    const an = /^\/api\/enc\/(\d+)\/analysis$/.exec(p);
+    if (an) {
+      const eid = Number(an[1]);
+      if (!Number.isFinite(eid) || eid <= 0) return json(res, 400, { error: '场次编号不对' });
+      return json(res, 200, readEncounterAnalysis(eid));
     }
 
     if (p === '/api/shutdown' && req.method === 'POST') {
@@ -1316,8 +2405,53 @@ function maybeCreateShortcut() {
   } catch (e) { appLog('创建桌面快捷方式异常: ' + ((e && e.message) || e)); }
 }
 
+// 后台慢慢把还没缓存的旧记录预先解析好：用户点旧场次时就不用等解析；
+// 用户一有请求就先让路（parseRun 会取消后台任务，已读到的进度会保存，下次接着读）。
+let warmRunning = false;
+function startWarmRunCaches() {
+  if (process.env.LOA_NO_WARM) return;
+  if (warmRunning || !RUNS_DIR || !fileExists(RUNS_DIR)) return;
+  warmRunning = true;
+  const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  (async function () {
+    try {
+      await sleep(2500);
+      const failed = new Set();
+      for (;;) {
+        if (Date.now() - lastUserActivityAt < 1200) { await sleep(900); continue; }
+        let anyRun = false;
+        for (const [, jb] of jobs) if (jb && jb.running) { anyRun = true; break; }
+        if (anyRun) { await sleep(500); continue; }
+        let runs = [];
+        try { runs = listRunDirs().map(function (r) { return r.id; }).reverse(); } catch (e) {}
+        let pick = null;
+        for (const id of runs) {
+          if (failed.has(id)) continue;
+          let tapeOk = false;
+          try {
+            const cap = path.join(RUNS_DIR, id, 'captures');
+            const fs2 = fs.readdirSync(cap).filter(function (f) { return /^truth_typed_event_tape_.*\.jsonl$/.test(f); });
+            if (fs2.length) { const st = fs.statSync(path.join(cap, fs2[fs2.length - 1])); tapeOk = st.size > 0; }
+          } catch (e) {}
+          if (!tapeOk) { failed.add(id); continue; }
+          if (loadRunCache(id)) continue;
+          pick = id; break;
+        }
+        if (!pick) break;
+        if (Date.now() - lastUserActivityAt < 1200) { await sleep(900); continue; }
+        try {
+          const job = await parseRun(pick, { warm: true });
+          if (job && job.phase === 'error') failed.add(pick);
+        } catch (e) { failed.add(pick); }
+        await sleep(350);
+      }
+    } finally { warmRunning = false; }
+  })();
+}
+
 function onListening(port) {
   setTimeout(function () { try { pruneCache(); } catch (e) {} }, 1200);
+  setTimeout(function () { try { startWarmRunCaches(); } catch (e) {} }, 3500);
   console.log('===================================');
   console.log('  战技回放 v' + APP_VER + (IS_SEA ? '（单文件版）' : '') + ' 已启动');
   console.log('  地址: http://127.0.0.1:' + port);

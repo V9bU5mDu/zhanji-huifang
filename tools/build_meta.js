@@ -103,8 +103,14 @@ function main() {
     if (!skills[id]) skills[id] = ['', 'unknown.png'];
   }
 
+  // 增伤相关的属性 → 折算用的键（数值除以 10000 就是百分比）
+  const DMG_KEYS = {
+    attack_power_rate: 'ap', attack_power_sub_rate_1: 'ap', attack_power_sub_rate_2: 'ap',
+    evolution_dam_rate: 'ev', skill_damage_sub_rate_1: 'sd', skill_damage_sub_rate_2: 'sd',
+    critical_hit_rate: 'crit', critical_dam_rate: 'cd'
+  };
   const buffs = {};
-  let buffCount = 0;
+  let buffCount = 0, withStats = 0;
   try {
     const sb = JSON.parse(fs.readFileSync(SKILLBUFF_JSON, 'utf8'));
     for (const id of Object.keys(sb)) {
@@ -112,7 +118,18 @@ function main() {
       const name = cleanText(b.name);
       if (!name) continue;
       const cat = b.buffcategory || b.category || '';
-      buffs[id] = [name, b.icon || '', cat];
+      // 增伤数值直接从游戏表读，后面拆解伤害来源时不用再手写一张表
+      const st = {};
+      for (const p of (b.passiveoption || [])) {
+        if (!p || typeof p !== 'object') continue;
+        const k = DMG_KEYS[p.keyStat];
+        if (!k) continue;
+        const v = (Number(p.value) || 0) / 10000;
+        if (v) st[k] = Math.round(((st[k] || 0) + v) * 100000) / 100000;
+      }
+      if (Object.keys(st).length) withStats++;
+      // [名称, 图标, 分类, 作用目标(self=只给自己 / self_party=全队 / none=无目标), 增伤数值]
+      buffs[id] = [name, b.icon || '', cat, b.target || '', st];
       buffCount++;
     }
   } catch (e) {
@@ -131,7 +148,7 @@ function main() {
   }
   console.log('技能元数据:', Object.keys(skills).length, '条（当前表图标', addByCur, '，旧版映射图标', addByOld + '）');
   console.log('已出现技能', used.size, '缺图标', noIcon, '缺名称', noName);
-  console.log('Buff 元数据:', buffCount, '条');
+  console.log('Buff 元数据:', buffCount, '条（其中带增伤数值', withStats, '条）');
   console.log('skill_meta bytes:', fs.statSync(path.join(CACHE_DIR, 'skill_meta.json')).size,
     'buff_meta bytes:', fs.statSync(path.join(CACHE_DIR, 'buff_meta.json')).size);
 }

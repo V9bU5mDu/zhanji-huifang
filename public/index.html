@@ -37,7 +37,12 @@
   .enc .e1 { display: flex; gap: 8px; align-items: baseline; }
   .enc .et { color: #7d8ea3; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
   .enc .eb { color: #d8e0ea; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .enc .e2 { color: #6e7d92; font-size: 12.5px; margin-top: 3px; }
+  .enc .e2 { display: flex; align-items: center; gap: 6px; color: #6e7d92; font-size: 12.5px; margin-top: 3px; min-width: 0; }
+  .enc .eown { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: #a8b8cb; }
+  .enc .eown .ecic { width: 16px; height: 16px; border-radius: 4px; flex: none; background: #0a0e14; }
+  .enc .eown .ecn { flex: none; color: #c3d0e0; }
+  .enc .eown .enm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .enc .emeta { flex: none; margin-left: auto; color: #6e7d92; white-space: nowrap; }
   .enc .dot { color: #2ea043; font-size: 11px; margin-left: auto; }
   .none { color: #6e7d92; padding: 16px; font-size: 13.5px; }
 
@@ -336,6 +341,140 @@
   .help-card b { color: #e6edf3; }
   .help-card .hc-foot { margin-top: 8px; padding-top: 10px; border-top: 1px solid #1e2a3a; color: #7d8ea3; font-size: 12.5px; }
   .help-card .hc-close { margin-top: 12px; float: right; }
+
+  /* ---------- 数据分析 ---------- */
+  #analysis { flex: 1; min-height: 0; overflow-y: auto; padding: 0 22px 34px; }
+  #analysis::-webkit-scrollbar { width: 10px; }
+  #analysis::-webkit-scrollbar-thumb { background: #1f2a38; border-radius: 4px; }
+  #analysis::-webkit-scrollbar-thumb:hover { background: #2a3a4d; }
+  .ana-empty { padding: 44px 10px; color: #7d8ea3; font-size: 14px; line-height: 1.85; }
+  .ana-empty b { color: #e6edf3; }
+  .ana-sec { color: #c9d1d9; font-size: 14.5px; font-weight: 700; margin: 22px 0 10px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .ana-sec::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: #3f7fd4; flex: none; align-self: center; }
+  .ana-sec .sub { color: #6e8098; font-weight: 500; font-size: 12px; }
+  .ana-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .ana-card { background: #111925; border: 1px solid #1e2b3c; border-radius: 9px; padding: 9px 12px; min-width: 0; }
+  .ana-card .k { color: #6e8098; font-size: 11.5px; }
+  .ana-card .v { color: #e6edf3; font-size: 17px; font-weight: 700; margin-top: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ana-card .v small { font-size: 11.5px; color: #8b9bb0; font-weight: 500; margin-left: 3px; }
+  .ana-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-bottom: 4px; }
+  .ana-tbl th { text-align: left; color: #7d8ea3; font-weight: 500; padding: 6px 8px; border-bottom: 1px solid #1e2733; white-space: nowrap; }
+  .ana-tbl td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,.045); color: #c9d1d9; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ana-tbl tbody tr:hover td { background: #131c28; }
+  .ana-tbl td.num, .ana-tbl th.num { text-align: right; }
+  .ana-tbl td.sk { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .ana-tbl .pl { display: inline-flex; align-items: center; gap: 7px; }
+  .ana-tbl .pl > img { width: 20px; height: 20px; border-radius: 4px; background: #0a0e14; flex: none; }
+  .ana-tbl .skcell { display: inline-flex; align-items: center; gap: 8px; max-width: 250px; }
+  .ana-tbl .skcell .sn { overflow: hidden; text-overflow: ellipsis; }
+  .ana-tbl .sicon.sm { width: 24px; height: 24px; border-radius: 5px; font-size: 10px; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px; line-height: 1.65; margin-left: 4px; font-weight: 500; vertical-align: 1px; }
+  .tag.npc { background: rgba(125,142,163,.16); color: #9fb0c5; }
+  .tag.sup { background: rgba(210,153,34,.15); color: #ffd58a; }
+  .tag.hyper { background: rgba(188,140,255,.16); color: #d2a8ff; }
+  .ana-buffer { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; color: #8b9bb0; font-size: 12.5px; }
+  .ana-buffer select { background: #0a0e14; color: #c9d1d9; border: 1px solid #232d3b; border-radius: 7px; padding: 4px 10px; font: inherit; font-size: 13px; outline: none; max-width: 260px; }
+  .ana-buffer select:focus { border-color: #2f81f7; }
+  .ana-sub { color: #8b9bb0; font-size: 12.5px; font-weight: 600; margin: 12px 0 6px; }
+  .ana-buffgrid { display: flex; flex-direction: column; gap: 6px; }
+  .ana-brow { display: flex; align-items: center; gap: 12px; padding: 6px 10px; background: #101823; border: 1px solid #1b2838; border-radius: 8px; }
+  .ana-brow .who { flex: none; width: 190px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: #e6edf3; min-width: 0; }
+  .ana-brow .who .pl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .ana-brow .who img { width: 20px; height: 20px; border-radius: 4px; flex: none; }
+  .ana-brow .chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+  .bchip2 { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px; background: #131c28; border: 1px solid #223044; font-size: 11.5px; color: #c9d1d9; white-space: nowrap; line-height: 1.55; }
+  .bchip2 img { width: 18px; height: 18px; border-radius: 4px; flex: none; }
+  .bchip2 .fb { width: 18px; height: 18px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; background: #223044; color: #9fc4ef; font-size: 10px; font-weight: 700; flex: none; }
+  .bchip2 em { font-style: normal; color: #7ee787; font-variant-numeric: tabular-nums; }
+  .bchip2.sup { border-color: #4a3a1e; }
+  .bchip2.sup em { color: #ffd58a; }
+  .ana-note { color: #6e8098; font-size: 12px; line-height: 1.65; }
+  .ana-prof { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  @media (max-width: 1050px) { .ana-prof { grid-template-columns: 1fr; } }
+  .ana-panel { background: #0f1620; border: 1px solid #1d2a3a; border-radius: 9px; padding: 10px 12px; min-width: 0; }
+  .ana-panel .pt { color: #8b9bb0; font-size: 12px; margin-bottom: 7px; }
+  .ana-eq { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto; column-gap: 8px; row-gap: 3px; font-size: 12.5px; align-items: center; }
+  .ana-eq .sl { color: #6e8098; }
+  .ana-eq .nm { color: #e6edf3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-eq .lv { color: #9fb0c5; text-align: right; font-variant-numeric: tabular-nums; }
+  .ana-eq .en { color: #58a6ff; text-align: right; font-variant-numeric: tabular-nums; min-width: 40px; }
+  .ana-panel .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+
+  /* ---------- 数据分析：图表版 ---------- */
+  .ana-tbl tr[data-ana-sid] { cursor: pointer; }
+  .ana-tbl tr.sel td { background: #16273b; }
+  .ana-bar { display: inline-block; width: 84px; height: 6px; background: #1a2534; border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: 7px; }
+  .ana-bar > i { display: block; height: 100%; border-radius: 3px; background: #3f7fd4; }
+  .ana-donut-wrap { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; background: #0f1620; border: 1px solid #1d2a3a; border-radius: 10px; padding: 16px 18px; }
+  .ana-donut { flex: none; }
+  .ana-donut svg { display: block; }
+  .ana-legend { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 2px 12px; align-content: center; }
+  .ana-lg { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; border-radius: 7px; cursor: pointer; font-size: 12.5px; min-width: 0; }
+  .ana-lg:hover { background: #16202e; }
+  .ana-lg.sel { background: #1a2a3e; box-shadow: inset 0 0 0 1px #2f5d94; }
+  .ana-lg .lg-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .ana-lg .lg-tags { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 17px; }
+  .ana-lg .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .ana-lg .lg-main > img { width: 19px; height: 19px; border-radius: 4px; flex: none; background: #0a0e14; }
+  .ana-lg .nm { color: #e6edf3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .ana-lg .pc { color: #c9d1d9; font-variant-numeric: tabular-nums; flex: none; min-width: 44px; text-align: right; }
+  .ana-lg .dm { color: #7d8ea3; font-variant-numeric: tabular-nums; flex: none; min-width: 62px; text-align: right; }
+  .ana-lg .tag { flex: none; }
+  .ana-pickrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+  .ana-pickrow .who { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: #e6edf3; }
+  .ana-pickrow .who > img { width: 24px; height: 24px; border-radius: 5px; flex: none; background: #0a0e14; }
+  .ana-pickrow .who a { color: #e6edf3; text-decoration: none; }
+  .ana-pickrow .who a:hover { color: #58a6ff; }
+  .ana-pickrow .st { color: #8b9bb0; font-size: 12.5px; }
+  .ana-pickrow .st b { color: #e6edf3; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ana-skills { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 1100px) { .ana-skills { grid-template-columns: 1fr; } }
+  .ana-skills > .ana-donut { justify-self: center; }
+  .ana-sk { background: #0f1620; border: 1px solid #1d2a3a; border-radius: 10px; padding: 4px 12px 6px; overflow-x: auto; min-width: 0; }
+  .ana-skrow { display: grid; grid-template-columns: minmax(150px, 210px) minmax(120px, 1fr) 78px 58px 50px 44px 68px 60px; gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(255,255,255,.045); font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 760px; }
+  .ana-skrow:last-child { border-bottom: 0; }
+  .ana-skh { color: #7d8ea3; font-size: 11.5px; font-weight: 500; }
+  .ana-skrow .num { text-align: right; }
+  .ana-skrow .snc { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: #e6edf3; }
+  .ana-skrow .snc .sicon.sm { width: 24px; height: 24px; border-radius: 5px; flex: none; }
+  .ana-skrow .snc .snm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-skrow .tag { flex: none; white-space: nowrap; }
+  .ana-share { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .ana-share .tk { flex: 1; height: 8px; background: #172130; border-radius: 4px; overflow: hidden; min-width: 34px; }
+  .ana-share .tk i { display: block; height: 100%; border-radius: 4px; }
+  .ana-share em { font-style: normal; flex: none; min-width: 42px; text-align: right; color: #c9d1d9; }
+  .ana-bl { background: #0f1620; border: 1px solid #1d2a3a; border-radius: 10px; padding: 4px 12px 6px; overflow-x: auto; }
+  .ana-br { display: grid; grid-template-columns: minmax(180px, 250px) minmax(110px, 1fr) 58px 92px 116px; gap: 10px; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(255,255,255,.045); font-size: 12.5px; min-width: 660px; }
+  .ana-br:last-child { border-bottom: 0; }
+  .ana-brh { color: #7d8ea3; font-size: 11.5px; font-weight: 500; }
+  .ana-br .bnm { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: #e6edf3; }
+  .ana-br .bnm img { width: 22px; height: 22px; border-radius: 5px; flex: none; background: #0a0e14; }
+  .ana-br .bnm .fb { width: 22px; height: 22px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; background: #223044; color: #9fc4ef; font-size: 11px; font-weight: 700; flex: none; }
+  .ana-br .bnm .snm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-br .bnm .tag { flex: none; }
+  .ana-br .tk { height: 8px; background: #172130; border-radius: 4px; overflow: hidden; }
+  .ana-br .tk i { display: block; height: 100%; border-radius: 4px; background: #3fb950; }
+  .ana-br .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ana-br .cat { color: #8b9bb0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ana-open { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ana-op { width: 68px; padding: 6px 4px 5px; border-radius: 8px; background: #0f1620; border: 1px solid #1d2a3a; text-align: center; }
+  .ana-op .oic { display: block; width: 34px; height: 34px; margin: 0 auto 3px; }
+  .ana-op .oic img { width: 34px; height: 34px; border-radius: 6px; display: block; }
+  .ana-op .oic .fb { width: 34px; height: 34px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: #223044; color: #9fc4ef; font-size: 12px; font-weight: 700; }
+  .ana-op .otm { display: block; color: #8b9bb0; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .ana-op .onm { display: block; color: #c9d1d9; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-bd { background: #0f1620; border: 1px solid #1d2a3a; border-radius: 10px; padding: 4px 12px 6px; overflow-x: auto; min-width: 0; }
+  .ana-bdrow { display: grid; grid-template-columns: minmax(150px, 210px) minmax(110px, 1fr) 80px 104px 118px; gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(255,255,255,.045); font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 640px; }
+  .ana-bdrow:last-child { border-bottom: 0; }
+  .ana-bdh { color: #7d8ea3; font-size: 11.5px; font-weight: 500; }
+  .ana-bdrow .num { text-align: right; }
+  .ana-bdrow .bn { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: #e6edf3; }
+  .ana-bdrow .bn img { width: 22px; height: 22px; border-radius: 5px; flex: none; background: #0a0e14; }
+  .ana-bdrow .bn .fb { width: 22px; height: 22px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; background: #223044; color: #9fc4ef; font-size: 11px; font-weight: 700; flex: none; }
+  .ana-bdrow .bn .snm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-bdrow .bn .tag { flex: none; }
+  .ana-bdrow .bd-src { color: #9fb0c5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ana-bdrow .bd-cat { color: #8b9bb0; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -346,7 +485,7 @@
       <span>看完一场再慢慢看 · 只读本地记录</span>
       <button id="encRefresh" class="mini-btn" title="重新扫描场次列表（官方插件记录了新战斗、或换了数据目录）">刷新</button>
     </div>
-    <input id="encSearch" placeholder="搜首领名 / 关卡…">
+    <input id="encSearch" placeholder="搜职业 / 角色名 / 首领 / 关卡…">
     <div id="encList"></div>
     <div id="dataInfo" class="data-info" hidden></div>
   </aside>
@@ -386,6 +525,7 @@
         <div class="tabs">
           <button id="tabTl" class="on">时间轴</button>
           <button id="tabList">顺序列表</button>
+          <button id="tabAna">数据分析</button>
         </div>
         <div class="skillpick" id="skillPick">
           <svg class="sp-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.6-3.6"></path></svg>
@@ -412,6 +552,7 @@
         <div id="tip" hidden></div>
       </div>
       <div id="listWrap" hidden></div>
+      <div id="analysis" hidden></div>
     </div>
   </main>
 </div>
@@ -426,6 +567,7 @@
       <li><b>顺序列表</b>：按时间从早到晚列出所有施放，点任意一行也能打开详情。</li>
       <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点上方圆角标签可以隐藏 / 显示某个人。</li>
       <li><b>详情面板</b>默认在右侧：<b>按住标题栏可以拖到任意位置</b>（不会再挡住想看的技能），双击标题栏回到右侧，位置会自动记住。</li>
+      <li><b>数据分析</b>：顶部切到「数据分析」看这一场的图表分析：总览、伤害占比环形图（点某个人切换查看对象）、玩家一览（伤害、占比、DPS、暴击率、背/头击率、命中、施放、最高单次）、技能构成（技能环形图 + 每个技能的占比条和暴击、背击等）、加成覆盖·吃到的加成（他的伤害有多少是在哪些增益/减益生效时打出的，多个会重叠不能相加）、全队谁给的加成、起手顺序（最早打出的 12 次）。<b>有数据才显示</b>：某一块官方记录里没有，就自动跳过不显示。</li>
       <li>看完点右上角<b>「退出工具」</b>关闭后台；下次双击桌面上的「战技回放」图标即可。</li>
     </ul>
     <div class="hc-foot">第一次用：先打开一次官方 LOA METER 中文版并打完至少一场战斗，本工具会自动找它的战斗记录。如果左边提示找不到，点「重新检测」即可。</div>
@@ -466,6 +608,9 @@
     dataError: null,
     marks: null,
     marksEnc: 0,
+    ana: null,
+    anaEnc: 0,
+    anaPlayer: '__all',
     smOpen: false,
     smAct: -1,
     detailPos: null
@@ -545,12 +690,41 @@
   }
 
   // ---------- 场次列表 ----------
+  // 职业编号 → 中文职业名（官方游戏表里的职业编号，和 /icons/classes/<编号>.png 图标对应）
+  var CLASS_NAMES = {
+    102: '狂战士', 103: '毁灭者', 104: '裁决者', 105: '圣骑士',
+    112: '狂剑士', 113: '破晓之剑',
+    202: '卡牌大师', 203: '召唤师', 204: '吟游诗人', 205: '元素巫师',
+    302: '斗魂', 303: '霸拳', 304: '气功师', 305: '枪术士', 312: '战魂', 313: '武神',
+    402: '银月刀锋', 403: '恶魔利刃', 404: '暗影', 405: '噬魂者',
+    502: '鹰眼', 503: '猎魔人', 504: '枪炮大师', 505: '机械师', 512: '荒漠枪手',
+    602: '墨灵', 603: '幻雨', 604: '幻兽师', 612: '次元术士', 702: '龙骑士'
+  };
+  function classLabel(id) {
+    if (id == null) return '';
+    var n = Number(id);
+    return CLASS_NAMES[n] || (Number.isFinite(n) && n > 0 ? ('职业' + n) : '');
+  }
+  function encOwnHtml(e) {
+    var cls = e.localClass != null ? Number(e.localClass) : null;
+    var nm = e.localName || '';
+    var label = classLabel(cls);
+    if (!label && !nm) return '';
+    var hasIc = cls != null && S.classes && S.classes[String(cls)];
+    var ic = hasIc ? '<img class="ecic" src="/icons/classes/' + cls + '.png" alt="" loading="lazy">' : '';
+    var tip = '你这一场用的角色' + (label ? '：' + label : '') + (nm ? ' · ' + nm : '');
+    return '<span class="eown" title="' + esc(tip) + '">' + ic +
+      (label ? '<span class="ecn">' + esc(label) + '</span>' : '') +
+      (nm ? '<span class="enm">' + esc(nm) + '</span>' : '') + '</span>';
+  }
   function renderEncList(keepScroll) {
     var box = $('encList');
     var keepTop = keepScroll ? box.scrollTop : 0;
     var q = $('encSearch').value.trim().toLowerCase();
     var list = S.encs.filter(function (e) {
-      return !q || (e.boss + ' ' + e.gate).toLowerCase().indexOf(q) >= 0;
+      if (!q) return true;
+      var own = e.localName || '', cls = classLabel(e.localClass);
+      return ((e.boss || '') + ' ' + (e.gate || '') + ' ' + own + ' ' + cls).toLowerCase().indexOf(q) >= 0;
     });
     if (S.dataError) {
       box.innerHTML = '<div class="help">' +
@@ -575,7 +749,7 @@
       html += '<div class="enc' + (S.cur && S.cur.id === e.id ? ' on' : '') + '" data-id="' + e.id + '">' +
         '<div class="e1"><span class="et">' + date + '</span><span class="eb">' + esc(e.boss || '（未知首领）') + '</span>' +
         (e.cached ? '<span class="dot" title="已解析过">●</span>' : '') + '</div>' +
-        '<div class="e2">' + (e.gate ? esc(e.gate) + ' · ' : '') + fmtDur(e.dur) + ' · ' + e.rowCount + ' 人</div>' +
+        '<div class="e2">' + encOwnHtml(e) + '<span class="emeta">' + (e.gate ? esc(e.gate) + ' · ' : '') + fmtDur(e.dur) + ' · ' + e.rowCount + ' 人</span></div>' +
         '</div>';
     }
     box.innerHTML = html;
@@ -860,6 +1034,21 @@
     }).catch(function () {});
   }
 
+  // 数据分析（当前场次）：有数据就生成，缺的数据对应板块自动跳过
+  function loadAnalysis(enc) {
+    var eid = enc.id;
+    S.anaEnc = eid;
+    fetch('/api/enc/' + eid + '/analysis', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (S.anaEnc !== eid) return;
+      S.ana = j;
+      if (S.view === 'ana' && S.cur && S.cur.id === eid) draw();
+    }).catch(function () {
+      if (S.anaEnc === eid) S.anaEnc = 0;
+    });
+  }
+
   function openEnc(enc) {
     S.cur = enc;
     closeDetail(true);
@@ -868,6 +1057,8 @@
     S.q = '';
     S.failedRun = null;
     S.marks = null;
+    S.ana = null;
+    S.anaPlayer = '__all';
     loadMarks(enc);
     S.tlZoom = defaultZoomFor(enc);
     S.resetTlScroll = true;
@@ -932,6 +1123,8 @@
     $('loading').hidden = true;
     $('content').hidden = false;
     if (S.smOpen) renderSkillMenu();
+    // 只有在「数据分析」标签里才去取分析；看时间轴时不提前触发（旧场次要扫大文件，会拖慢打开）
+    if (S.view === 'ana' && S.cur && (!S.ana || S.anaEnc !== S.cur.id)) loadAnalysis(S.cur);
     draw();
   }
 
@@ -1391,20 +1584,339 @@
       : '已到末尾 · 共 ' + fmtInt(rows.length) + ' 条';
   }
 
+  // ---------- 数据分析 ----------
+  function anaCard(k, v, sub, title) {
+    return '<div class="ana-card"' + (title ? ' title="' + esc(title) + '"' : '') + '>' +
+      '<div class="k">' + esc(k) + '</div><div class="v">' + v + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div></div>';
+  }
+  function anaClsIcon(cls) {
+    if (cls != null && S.classes && S.classes[String(cls)]) {
+      return '<img src="/icons/classes/' + Number(cls) + '.png" alt="" draggable="false">';
+    }
+    return '';
+  }
+  function anaSkillIcon(s) {
+    var f = s.icon || (S.icons[String(s.sk)] || '');
+    if (f) return '<img class="sicon sm" src="/icons/skills/' + encodeURIComponent(f) + '" alt="" draggable="false">';
+    return '<span class="sicon sm fallback">' + esc(String(s.sk).slice(-3)) + '</span>';
+  }
+  function anaSkillName(s) {
+    if (s.sk === 0) return s.name || '其他（未归类）';
+    return s.name || skillName(s.sk);
+  }
+  function anaBuffChip(b) {
+    var ic = b.icon
+      ? '<img src="/icons/skills/' + encodeURIComponent(b.icon) + '" alt="" draggable="false">'
+      : '<span class="fb">' + esc(String(b.name || '?').slice(0, 1)) + '</span>';
+    var tip = String(b.name || '') + ' · 覆盖伤害 ' + fmtDmg(b.covered) + (b.rate != null ? ' · 覆盖率 ' + b.rate.toFixed(1) + '%' : '');
+    return '<span class="bchip2' + (b.sup ? ' sup' : '') + '" title="' + esc(tip) + '">' + ic +
+      '<span>' + esc(b.name) + '</span>' + (b.rate != null ? '<em>' + b.rate.toFixed(1) + '%</em>' : '') + '</span>';
+  }
+
+  // ---------- 数据分析 ----------
+  var ANA_COLORS = ['#58a6ff', '#3fb950', '#d29922', '#bc8cff', '#f85149', '#39c5cf', '#e3b341', '#db61a2', '#7ee787', '#ff9b72', '#a5d6ff', '#ffa657'];
+
+  function anaColor(i) { return ANA_COLORS[i % ANA_COLORS.length]; }
+
+  // 环状图：用极坐标圆环 + 虚线偏移拼出每一块，不依赖任何外部库；没数据时返回空串
+  function donutSVG(items, opt) {
+    opt = opt || {};
+    var size = opt.size || 168, th = opt.thick || 26;
+    var c = size / 2, r = (size - th) / 2, C = 2 * Math.PI * r;
+    var total = 0, i;
+    for (i = 0; i < items.length; i++) total += Math.max(0, items[i].v || 0);
+    if (!(total > 0)) return '';
+    var segs = '', acc = 0;
+    for (i = 0; i < items.length; i++) {
+      var v = Math.max(0, items[i].v || 0);
+      if (!(v > 0)) continue;
+      var len = v / total * C;
+      segs += '<circle cx="' + c + '" cy="' + c + '" r="' + r.toFixed(2) + '" fill="none" stroke="' + items[i].c + '" stroke-width="' + th + '" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-acc).toFixed(2) + '" transform="rotate(-90 ' + c + ' ' + c + ')"/>';
+      acc += len;
+    }
+    var svg = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" role="img">';
+    svg += '<circle cx="' + c + '" cy="' + c + '" r="' + r.toFixed(2) + '" fill="none" stroke="#141d2b" stroke-width="' + th + '"/>' + segs;
+    if (opt.center1) svg += '<text x="' + c + '" y="' + (c - 1) + '" text-anchor="middle" fill="#e6edf3" font-size="16" font-weight="700" style="font-family:inherit">' + esc(opt.center1) + '</text>';
+    if (opt.center2) svg += '<text x="' + c + '" y="' + (c + 16) + '" text-anchor="middle" fill="#7d8ea3" font-size="11" style="font-family:inherit">' + esc(opt.center2) + '</text>';
+    svg += '</svg>';
+    return svg;
+  }
+
+  // 玩家这一场偏背击还是偏头击：取伤害加权后的较高那一边
+  function anaPos(p) {
+    var b = p.backRate || 0, f = p.frontRate || 0;
+    if (f > b) return { lab: '头击率', short: '头', v: p.frontRate };
+    return { lab: '背击率', short: '背', v: p.backRate };
+  }
+  // 单个技能：背击率 / 头击率取较高的那个，显示成「背 83%」
+  function anaSkillPos(s) {
+    var b = s.back == null ? 0 : s.back, f = s.front == null ? 0 : s.front;
+    if (!b && !f) return '—';
+    return (f > b ? '头 ' : '背 ') + Math.round(Math.max(b, f) * 100) + '%';
+  }
+  function anaPlayerTags(p) {
+    var tag = '';
+    if (p.role === 'npc') tag = '<span class="tag npc">NPC</span>';
+    else if (p.role === 'support') {
+      tag = '<span class="tag sup">辅助</span>';
+      if (p.teamCon != null) tag += '<span class="tag sup">Team Con ' + fmtPct1(p.teamCon) + '</span>';
+    }
+    return tag;
+  }
+  // 起手顺序：从本地记录事件（时间轴用的同一份数据）里取这个玩家这一场最早打出的若干次
+  function anaOpener(sp) {
+    if (!sp || !S.run || !S.cur) return null;
+    var ps = S.run.players || [], enc = S.cur, pl = null;
+    for (var i = 0; i < ps.length; i++) if (ps[i].name === sp.name) { pl = ps[i]; break; }
+    if (!pl || !pl.k || !pl.k.length) return null;
+    var list = [];
+    for (var j = 0; j < pl.k.length; j++) {
+      var c = pl.k[j];
+      if (c[0] >= enc.start && c[0] <= enc.end) list.push(c);
+    }
+    list.sort(function (x, y) { return x[0] - y[0]; });
+    return list.length ? list.slice(0, 12) : null;
+  }
+
+  function renderAnalysis() {
+    var box = $('analysis');
+    if (!box) return;
+    var enc = S.cur;
+    if (!enc) { box.innerHTML = ''; return; }
+    var a = (S.ana && S.anaEnc === enc.id) ? S.ana : null;
+    var keep = box.scrollTop;
+    if (!a) { box.innerHTML = '<div class="ana-empty">正在整理这一场的数据…</div>'; return; }
+    if (a.empty) {
+      box.innerHTML = '<div class="ana-empty"><b>这一场没有生成分析。</b><br>' + esc(a.error || '官方记录里这一场没有保存完整数据。') + '</div>';
+      return;
+    }
+    var ov = a.overview || {}, players = a.players || [], skills = a.skills || [];
+    var bySid = {};
+    for (var pi = 0; pi < players.length; pi++) bySid[players[pi].sid] = players[pi];
+    // 选中的人：上次选的还在就用它，否则优先本地玩家，再否则伤害最高的
+    var sel = (S.anaPlayer && bySid[S.anaPlayer]) ? S.anaPlayer : '';
+    if (!sel && a.localName) {
+      for (var li = 0; li < players.length; li++) if (players[li].name === a.localName) { sel = players[li].sid; break; }
+    }
+    if (!sel && players.length) sel = players[0].sid;
+    S.anaPlayer = sel;
+    var sp = sel ? bySid[sel] : null;
+    var colorOf = {};
+    for (pi = 0; pi < players.length; pi++) colorOf[players[pi].sid] = anaColor(pi);
+    var h = '';
+
+    // ---- 本场总览 ----
+    h += '<div class="ana-sec">本场总览<span class="sub">' + esc([ov.raid, ov.gate, ov.diff].filter(Boolean).join(' · ')) + (ov.bossOnly ? ' · 仅首领伤害' : '') + '</span></div>';
+    h += '<div class="ana-cards">';
+    h += anaCard('总伤害', fmtDmg(ov.total), '', fmtInt(ov.total));
+    h += anaCard('全队 DPS', fmtDmg(ov.dps), '', fmtInt(ov.dps));
+    h += anaCard('战斗时长', fmtDur(ov.durS || 0), '');
+    if (ov.critRate != null) h += anaCard('全队暴击率', (ov.critRate * 100).toFixed(1) + '%', '', '命中 ' + fmtInt(ov.hits) + ' 次');
+    if (ov.players) h += anaCard('人数', String(ov.players), '人');
+    h += '</div>';
+
+    // ---- 伤害占比：环形图 + 图例（点人可切换）----
+    var dItems = [];
+    for (pi = 0; pi < players.length; pi++) {
+      if (players[pi].role !== 'npc' && players[pi].dmg > 0) dItems.push({ v: players[pi].dmg, c: colorOf[players[pi].sid] });
+    }
+    if (dItems.length) {
+      h += '<div class="ana-sec">伤害占比<span class="sub">圆环每一块是一个人 · 点某个人，下面就看他的技能构成</span></div>';
+      h += '<div class="ana-donut-wrap"><div class="ana-donut">' + donutSVG(dItems, { size: 176, thick: 26, center1: fmtDmg(ov.total), center2: '总伤害' }) + '</div><div class="ana-legend">';
+      for (pi = 0; pi < players.length; pi++) {
+        var lg = players[pi];
+        var lgShare = (typeof lg.share === 'number' && isFinite(lg.share)) ? fmtPct1(lg.share * 100) : '—';
+        var lgTags = anaPlayerTags(lg);
+        h += '<div class="ana-lg' + (lg.sid === sel ? ' sel' : '') + '" data-ana-sid="' + esc(lg.sid) + '" title="点一下只看 ' + esc(lg.name) + '">' +
+          '<div class="lg-main">' +
+            '<i class="dot" style="background:' + (lg.role === 'npc' ? '#4b5b70' : colorOf[lg.sid]) + '"></i>' +
+            anaClsIcon(lg.cls) +
+            '<span class="nm">' + esc(lg.name) + '</span>' +
+            '<span class="pc">' + lgShare + '</span><span class="dm">' + fmtDmg(lg.dmg) + '</span>' +
+          '</div>' +
+          (lgTags ? '<div class="lg-tags">' + lgTags + '</div>' : '') +
+        '</div>';
+      }
+      h += '</div></div>';
+    }
+
+    // ---- 玩家一览（点一行也能切换）----
+    h += '<div class="ana-sec">玩家一览<span class="sub">按伤害从高到低 · 占比 = 对首领伤害 ÷ 全队对首领伤害 · 背 / 头击率按各技能伤害加权</span></div>';
+    h += '<table class="ana-tbl"><thead><tr><th>玩家</th><th class="num">伤害</th><th class="num">占比</th><th class="num">DPS</th><th class="num">暴击率</th><th class="num">背/头击率</th><th class="num">命中</th><th class="num">施放</th><th class="num">最高单次</th></tr></thead><tbody>';
+    for (pi = 0; pi < players.length; pi++) {
+      var rp = players[pi];
+      var pr = anaPos(rp);
+      var pShare = (typeof rp.share === 'number' && isFinite(rp.share)) ? rp.share * 100 : 0;
+      var rowColor = rp.role === 'npc' ? '#4b5b70' : colorOf[rp.sid];
+      h += '<tr data-ana-sid="' + esc(rp.sid) + '"' + (rp.sid === sel ? ' class="sel"' : '') + ' title="点一下看 ' + esc(rp.name) + ' 的技能构成">' +
+        '<td><span class="pl">' + anaClsIcon(rp.cls) + playerLink(rp.name) + anaPlayerTags(rp) + '</span></td>' +
+        '<td class="num" title="' + fmtInt(rp.dmg) + '">' + fmtDmg(rp.dmg) + '</td>' +
+        '<td class="num"><span class="ana-bar"><i style="width:' + Math.max(0, Math.min(100, pShare)).toFixed(1) + '%;background:' + rowColor + '"></i></span>' + (rp.share != null ? fmtPct1(pShare) : '—') + '</td>' +
+        '<td class="num" title="' + fmtInt(rp.dps) + '">' + fmtDmg(rp.dps) + '</td>' +
+        '<td class="num">' + (rp.critRate != null ? (rp.critRate * 100).toFixed(1) + '%' : '—') + '</td>' +
+        '<td class="num" title="' + pr.lab + '（按各技能伤害加权）">' + (rp.role !== 'support' && pr.v && pr.v >= 0.005 ? pr.short + ' ' + Math.round(pr.v * 100) + '%' : '—') + '</td>' +
+        '<td class="num">' + fmtInt(rp.hits) + '</td>' +
+        '<td class="num">' + fmtInt(rp.casts || 0) + '</td>' +
+        '<td class="num" title="' + fmtInt(rp.maxHit) + '">' + (rp.maxHit ? fmtDmg(rp.maxHit) : '—') + '</td>' +
+        '</tr>';
+    }
+    h += '</tbody></table>';
+
+    // ---- 技能构成（选中玩家）：环 + 带条形的技能表 ----
+    if (sp) {
+      var mine = [];
+      for (var si = 0; si < skills.length; si++) if (skills[si].sid === sel) mine.push(skills[si]);
+      if (mine.length) {
+        var sShareTxt = (typeof sp.share === 'number' && isFinite(sp.share)) ? fmtPct1(sp.share * 100) : '—';
+        var opts = '';
+        for (pi = 0; pi < players.length; pi++) opts += '<option value="' + esc(players[pi].sid) + '">' + esc(players[pi].name) + '</option>';
+        h += '<div class="ana-sec">技能构成<span class="sub">' + esc(sp.name) + ' · 圆环每一块是一个技能 · 换人点上方的圆环 / 表格，或右侧下拉框</span></div>';
+        h += '<div class="ana-pickrow"><span class="who">' + anaClsIcon(sp.cls) + playerLink(sp.name) + anaPlayerTags(sp) + '</span>' +
+          '<span class="st">伤害 <b>' + fmtDmg(sp.dmg) + '</b></span>' +
+          '<span class="st">全队占比 <b>' + sShareTxt + '</b></span>' +
+          '<span class="st">暴击率 <b>' + (sp.critRate != null ? (sp.critRate * 100).toFixed(1) + '%' : '—') + '</b></span>' +
+          '<span class="st">DPS <b>' + fmtDmg(sp.dps) + '</b></span>' +
+          '<span class="ana-buffer" style="margin:0 0 0 auto"><span>换一个</span><select id="anaPlayer">' + opts + '</select></span>' +
+          '</div>';
+
+        var sItems = [], other = 0;
+        for (si = 0; si < mine.length; si++) {
+          if (si < 7) sItems.push({ v: mine[si].dmg, c: anaColor(si) });
+          else other += mine[si].dmg;
+        }
+        if (other > 0) sItems.push({ v: other, c: '#4b5b70' });
+        h += '<div class="ana-skills"><div class="ana-donut">' + donutSVG(sItems, { size: 170, thick: 24, center1: sShareTxt, center2: '全队占比' }) + '</div>';
+        h += '<div class="ana-sk">';
+        h += '<div class="ana-skrow ana-skh"><span>技能</span><span>占个人伤害</span><span class="num">伤害</span><span class="num">暴击率</span><span class="num">命中</span><span class="num">施放</span><span class="num">最高单次</span><span class="num">背/头</span></div>';
+        for (si = 0; si < mine.length; si++) {
+          var skr = mine[si];
+          var sPct = (skr.share || 0) * 100;
+          var col = si < 7 ? anaColor(si) : '#4b5b70';
+          var posTxt = anaSkillPos(skr);
+          var posTip = '背击率 ' + (skr.back != null ? Math.round(skr.back * 100) + '%' : '—') + ' · 头击率 ' + (skr.front != null ? Math.round(skr.front * 100) + '%' : '—');
+          h += '<div class="ana-skrow">' +
+            '<span class="snc">' + anaSkillIcon(skr) + '<span class="snm">' + esc(anaSkillName(skr)) + '</span>' +
+            (skr.hyper ? '<span class="tag hyper">超觉醒</span>' : '') + (skr.special ? '<span class="tag sup">特殊</span>' : '') + '</span>' +
+            '<span class="ana-share"><span class="tk"><i style="width:' + sPct.toFixed(1) + '%;background:' + col + '"></i></span><em>' + fmtPct1(sPct) + '</em></span>' +
+            '<span class="num" title="' + fmtInt(skr.dmg) + '">' + fmtDmg(skr.dmg) + '</span>' +
+            '<span class="num">' + (skr.critRate != null ? (skr.critRate * 100).toFixed(1) + '%' : '—') + '</span>' +
+            '<span class="num">' + fmtInt(skr.hits) + '</span>' +
+            '<span class="num">' + fmtInt(skr.casts) + '</span>' +
+            '<span class="num" title="' + fmtInt(skr.maxHit) + '">' + (skr.maxHit ? fmtDmg(skr.maxHit) : '—') + '</span>' +
+            '<span class="num" title="' + esc(posTip) + '">' + posTxt + '</span>' +
+            '</div>';
+        }
+        h += '</div></div>';
+      }
+    }
+
+    // ---- 伤害来源拆解（选中玩家）：自身基础伤害 + 各位辅助的加成按增益拆开 ----
+    if (sp && sp.bd && sp.bd.items && sp.bd.items.length && sp.dmg > 0) {
+      var bd = sp.bd, bdShare = bd.own / sp.dmg * 100;
+      var bRows = bd.items.slice();
+      var bItems = [{ v: bd.own, c: '#4b5b70' }], bOther = 0, bTop = 8;
+      for (var bk = 0; bk < bRows.length; bk++) {
+        if (bk < bTop) bItems.push({ v: bRows[bk].dmg, c: anaColor(bk) });
+        else bOther += bRows[bk].dmg;
+        bRows[bk]._c = anaColor(bk);
+      }
+      if (bOther > 0) bItems.push({ v: bOther, c: '#2c3949' });
+      h += '<div class="ana-sec">伤害来源拆解<span class="sub">' + esc(sp.name) + ' 的总伤害按来源拆开：自己的基础伤害 + 自身增益 + 辅助给的加成 + 全团共享减益（手雷）+ 队友给的减益 / 团队增益 · 辅助部分 = 游戏回传的逐条官方归因（每个效果分别加了多少伤害，按效果逐项列出）；自身增益与队友部分按覆盖率×强度折算，再按乘算模型公平分摊（不依赖排序），属估算 · 合计与总伤害一致</span></div>';
+      h += '<div class="ana-skills"><div class="ana-donut">' + donutSVG(bItems, { size: 170, thick: 24, center1: fmtPct1(bdShare), center2: '自身占比' }) + '</div>';
+      h += '<div class="ana-bd">';
+      h += '<div class="ana-bdrow ana-bdh"><span>伤害来源</span><span>占个人伤害</span><span class="num">贡献伤害</span><span>谁给的</span><span>类型</span></div>';
+      h += '<div class="ana-bdrow"><span class="bn"><span class="fb">自</span><span class="snm">自身基础伤害</span></span><span class="ana-share"><span class="tk"><i style="width:' + Math.max(0, Math.min(100, bdShare)).toFixed(1) + '%;background:#4b5b70"></i></span><em>' + fmtPct1(bdShare) + '</em></span><span class="num" title="' + fmtInt(bd.own) + '">' + fmtDmg(bd.own) + '</span><span class="bd-src">—</span><span class="bd-cat">按乘算模型反推的无加成基础伤害 · 估算</span></div>';
+      for (bk = 0; bk < bRows.length; bk++) {
+        var bit = bRows[bk], bpct = bit.share * 100;
+        var bIc = bit.icon ? '<img src="/icons/skills/' + encodeURIComponent(bit.icon) + '" alt="" draggable="false">' : '<span class="fb">' + esc(String(bit.name || '?').slice(0, 1)) + '</span>';
+        var bCat = bit.name === '其它加成' ? '未细分' : (bit.common ? '全团共享 · 减益 · 估算' : (bit.self ? '自身增益 · 估算' : (bit.supEst ? '辅助加成 · 估算' : ((bit.cat === 'debuff' ? '减益 · ' : '') + buffCatLabel(bit.sub)))));
+        h += '<div class="ana-bdrow" title="' + esc(bit.name + '（' + bit.src + '）：贡献伤害 ' + fmtInt(bit.dmg)) + '">' +
+          '<span class="bn">' + bIc + '<span class="snm">' + esc(bit.name) + '</span>' + (bit.common ? '<span class="tag sup" style="background:rgba(163,113,247,.16);color:#c297ff">全团</span>' : (bit.self ? '<span class="tag sup" style="background:rgba(210,153,34,.16);color:#e3b341">自身</span>' : (bit.mate ? '<span class="tag sup" style="background:rgba(88,166,255,.15);color:#9fc4ef">队友</span>' : (bit.srcSid !== sp.sid ? '<span class="tag sup">辅助</span>' : '')))) + '</span>' +
+          '<span class="ana-share"><span class="tk"><i style="width:' + Math.max(0, Math.min(100, bpct)).toFixed(1) + '%;background:' + bit._c + '"></i></span><em>' + fmtPct1(bpct) + '</em></span>' +
+          '<span class="num" title="' + fmtInt(bit.dmg) + '">' + fmtDmg(bit.dmg) + '</span>' +
+          '<span class="bd-src">' + esc(bit.src) + '</span>' +
+          '<span class="bd-cat">' + esc(bCat) + '</span>' +
+          '</div>';
+      }
+      h += '</div></div>';
+    }
+
+    // ---- 加成覆盖 · 吃到的加成（选中玩家）----
+    var myBuffs = null, byp = a.buffByPlayer || [];
+    for (var bi = 0; bi < byp.length; bi++) if (byp[bi].sid === sel) { myBuffs = byp[bi].rows || []; break; }
+    if (sp && myBuffs && myBuffs.length) {
+      h += '<div class="ana-sec">加成覆盖 · 吃到的加成<span class="sub">' + esc(sp.name) + ' 的伤害里，有多少是在这些增益 / 减益生效时打出的 · 多个同时生效会重叠、不能相加 · 只说明当时挂着，不是它单独多打了这么多</span></div>';
+      h += '<div class="ana-bl">';
+      h += '<div class="ana-br ana-brh"><span>增益 / 减益</span><span></span><span class="num">覆盖率</span><span class="num">覆盖伤害</span><span>类型</span></div>';
+      for (bi = 0; bi < myBuffs.length; bi++) {
+        var bf = myBuffs[bi];
+        var bColor = bf.cat === 'debuff' ? '#d29922' : (bf.sup ? '#3fb950' : '#58a6ff');
+        var bIc = bf.icon ? '<img src="/icons/skills/' + encodeURIComponent(bf.icon) + '" alt="" draggable="false">' : '<span class="fb">' + esc(String(bf.name || '?').slice(0, 1)) + '</span>';
+        h += '<div class="ana-br' + (bf.cat === 'debuff' ? ' deb' : '') + '" title="' + esc(bf.name) + '：覆盖伤害 ' + fmtInt(bf.covered) + ' · 覆盖率 ' + (bf.rate != null ? bf.rate.toFixed(1) + '%' : '—') + '">' +
+          '<span class="bnm">' + bIc + '<span class="snm">' + esc(bf.name) + '</span>' + (bf.sup ? '<span class="tag sup">辅助</span>' : '') + '</span>' +
+          '<span class="tk"><i style="width:' + Math.max(0, Math.min(100, bf.rate || 0)).toFixed(1) + '%;background:' + bColor + '"></i></span>' +
+          '<span class="num">' + (bf.rate != null ? bf.rate.toFixed(1) + '%' : '—') + '</span>' +
+          '<span class="num">' + fmtDmg(bf.covered) + '</span>' +
+          '<span class="cat">' + esc((bf.cat === 'debuff' ? '减益 · ' : '') + buffCatLabel(bf.sub)) + '</span>' +
+          '</div>';
+      }
+      h += '</div>';
+    }
+
+    // ---- 全队：谁给的加成 ----
+    var caster = a.buffByCaster || [];
+    if (caster.length) {
+      h += '<div class="ana-sec">全队：谁给的加成<span class="sub">每个施放者的队伍增益覆盖了本队多少伤害 · 同一队的增益彼此重叠，不能相加</span></div>';
+      h += '<div class="ana-buffgrid">';
+      for (var cix = 0; cix < caster.length; cix++) {
+        var c = caster[cix];
+        var cnm = '<span class="pl">' + anaClsIcon(c.cls) + playerLink(c.name) + (c.role === 'support' ? '<span class="tag sup">辅助</span>' : '') + '</span>';
+        var ctip = c.name + '：队伍增益覆盖 ' + fmtDmg(c.covered) + (c.rate != null ? '（占本队伤害 ' + c.rate.toFixed(1) + '%）' : '');
+        h += '<div class="ana-brow" title="' + esc(ctip) + '"><div class="who">' + cnm + '</div><div class="chips">' + c.rows.map(anaBuffChip).join('') + '</div></div>';
+      }
+      h += '</div>';
+    }
+
+    // ---- 起手顺序（本地记录事件里有就显示）----
+    var op = anaOpener(sp);
+    if (op && op.length) {
+      h += '<div class="ana-sec">起手顺序<span class="sub">' + esc(sp.name) + ' 这一场最早打出的 ' + op.length + ' 次 · 按本地记录的事件时间排 · 悬停看当次伤害和暴击</span></div>';
+      h += '<div class="ana-open">';
+      for (var oi = 0; oi < op.length; oi++) {
+        var cst = op[oi];
+        var iconF = S.icons[String(cst[1])] || '';
+        var oIc = iconF ? '<img src="/icons/skills/' + encodeURIComponent(iconF) + '" alt="" draggable="false">' : '<span class="fb">' + esc(String(cst[1]).slice(-3)) + '</span>';
+        var oTip = fmtT(cst[0] - enc.start) + ' ' + skillName(cst[1]) + ' · 命中 ' + fmtInt(cst[2]) + ' · 暴击 ' + fmtInt(cst[3]) + ' · 伤害 ' + fmtDmg(cst[4]);
+        h += '<div class="ana-op" title="' + esc(oTip) + '"><span class="oic">' + oIc + '</span><span class="otm">' + fmtT(cst[0] - enc.start) + '</span><span class="onm">' + esc(skillName(cst[1])) + '</span></div>';
+      }
+      h += '</div>';
+    }
+
+    box.innerHTML = h;
+    var selEl = $('anaPlayer');
+    if (selEl) selEl.value = sel;
+    box.scrollTop = keep;
+  }
+
   // ---------- 统一重绘 ----------
   function draw() {
     if (!S.cur || !S.run) return;
     var view = buildView();
     var shown = view.filter(function (p) { return !S.hidden[p.name]; });
     S.shownList = shown;
-    renderChips(view);
+    var isAna = (S.view === 'ana');
+    $('chips').hidden = isAna;
+    if (!isAna) renderChips(view);
+    $('skillPick').hidden = isAna;
     $('tlTool').hidden = (S.view !== 'tl');
     $('tlMiniWrap').hidden = (S.view !== 'tl');
     $('tlWrap').hidden = (S.view !== 'tl');
     $('listWrap').hidden = (S.view !== 'list');
+    $('analysis').hidden = !isAna;
     $('tip').hidden = true;
     if (S.view === 'tl') drawTimeline(shown);
-    else renderOrder(shown);
+    else if (S.view === 'list') renderOrder(shown);
+    else renderAnalysis();
     // 选中的一次施放被筛选掉后关闭详情
     if (S.sel) {
       var still = false;
@@ -1414,9 +1926,14 @@
       }
       if (!still) closeDetail(true);
     }
-    var n = 0;
-    for (var i = 0; i < shown.length; i++) n += shown[i].k.length;
-    $('statLine').textContent = '显示 ' + shown.length + ' 人 · ' + fmtInt(n) + ' 次施放';
+    if (isAna) {
+      var a = (S.ana && S.anaEnc === S.cur.id) ? S.ana : null;
+      $('statLine').textContent = a && !a.empty ? ('数据分析 · ' + ((a.players && a.players.length) || 0) + ' 人') : '';
+    } else {
+      var n = 0;
+      for (var i = 0; i < shown.length; i++) n += shown[i].k.length;
+      $('statLine').textContent = '显示 ' + shown.length + ' 人 · ' + fmtInt(n) + ' 次施放';
+    }
   }
 
   // ---------- 事件绑定 ----------
@@ -1450,6 +1967,7 @@
     S.view = 'tl';
     $('tabTl').classList.add('on');
     $('tabList').classList.remove('on');
+    $('tabAna').classList.remove('on');
     draw();
   });
   $('tabList').addEventListener('click', function () {
@@ -1457,7 +1975,35 @@
     S.view = 'list';
     $('tabList').classList.add('on');
     $('tabTl').classList.remove('on');
+    $('tabAna').classList.remove('on');
     draw();
+  });
+  $('tabAna').addEventListener('click', function () {
+    if (S.view === 'ana') return;
+    S.view = 'ana';
+    $('tabAna').classList.add('on');
+    $('tabTl').classList.remove('on');
+    $('tabList').classList.remove('on');
+    closeDetail(true);
+    if (S.cur && (!S.ana || S.anaEnc !== S.cur.id)) loadAnalysis(S.cur);
+    draw();
+  });
+  $('analysis').addEventListener('click', function (ev) {
+    // 点圆环图例或玩家表格的一行 → 切换下方看谁的技能构成（名字链接照常打开新标签页）
+    if (ev.target.closest && ev.target.closest('a')) return;
+    var el = ev.target.closest ? ev.target.closest('[data-ana-sid]') : null;
+    if (!el) return;
+    var sid = el.getAttribute('data-ana-sid');
+    if (!sid || sid === S.anaPlayer) return;
+    S.anaPlayer = sid;
+    renderAnalysis();
+  });
+  $('analysis').addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t && t.id === 'anaPlayer') {
+      S.anaPlayer = t.value || '';
+      renderAnalysis();
+    }
   });
 
   var qTimer = null;
@@ -1855,9 +2401,11 @@
     S.detailPos = readDetailPos();
     try {
       await refreshBootstrap();
-      if (/[?&]view=list/.test(location.search)) {
-        S.view = 'list';
-        $('tabList').classList.add('on');
+      var vm = /[?&]view=(list|ana)/.exec(location.search);
+      if (vm) {
+        S.view = vm[1] === 'ana' ? 'ana' : 'list';
+        if (S.view === 'list') $('tabList').classList.add('on');
+        else $('tabAna').classList.add('on');
         $('tabTl').classList.remove('on');
       }
       // 支持直接打开某一场：?enc=184；没指定时自动打开最近的一场（打开即用）
