@@ -349,6 +349,7 @@
   #analysis::-webkit-scrollbar-thumb:hover { background: #2a3a4d; }
   .ana-empty { padding: 44px 10px; color: #7d8ea3; font-size: 14px; line-height: 1.85; }
   .ana-empty b { color: #e6edf3; }
+  .ana-empty .ana-retry { margin-top: 12px; }
   .ana-sec { color: #c9d1d9; font-size: 14.5px; font-weight: 700; margin: 22px 0 10px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .ana-sec::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: #3f7fd4; flex: none; align-self: center; }
   .ana-sec .sub { color: #6e8098; font-weight: 500; font-size: 12px; }
@@ -502,6 +503,7 @@
         <div class="ld-detail" id="ldDetail"></div>
         <div class="ld-hint" id="ldHint">解析结果会自动缓存，同一份记录只需要解析一次，之后再打开秒开。</div>
         <button class="btn" id="retryBtn" hidden>重新解析</button>
+        <button class="btn" id="cancelBtn" hidden>取消加载</button>
       </div>
     </div>
 
@@ -543,7 +545,7 @@
         <button id="tlZoomIn" title="放大时间轴">＋</button>
         <button id="tlFit" class="wide" title="回到适应窗口宽度">适应宽度</button>
         <span id="tlZoomPct">1×</span>
-        <span class="hint">Ctrl + 滚轮缩放 · 滚轮左右移动 · 点上方全貌条可快速跳到某段</span>
+        <span class="hint">Ctrl + 滚轮缩放 · Shift + 滚轮左右移动 · 点上方全貌条可快速跳到某段</span>
       </div>
       <div id="tlMiniWrap"><canvas id="tlMini" title="整场全貌，点击或拖动跳转"></canvas></div>
       <div id="tlWrap">
@@ -565,7 +567,7 @@
       <li><b>时间轴</b>：每人一行，每个图标就是一次技能施放。鼠标放上去看时间、技能、暴击次数；<b>点一下图标</b>看这一次施放的详情（伤害、暴击率、当时身上有哪些 Buff）。</li>
       <li>左边<b>玩家栏</b>每个人名字后面都有标注：输出显示<b>伤害占比</b>（对首领伤害 ÷ 全队对首领伤害）；辅助显示 <b>Team Con</b>（这个辅助给同队 3 名输出提供的增伤 ÷ 这 3 名输出的伤害，口径和原版插件一致，证据不足时显示 —）；NPC（埃斯德）显示 <b>NPC</b>，是原版插件单独统计的助战角色，不算玩家、也不算进伤害占比。鼠标放上去有说明，标注跟着当前场次变化。<b>点玩家名字</b>会在新标签页打开 loalogs.cn 的角色页（NPC 和没记录到名字的玩家不带链接）。</li>
       <li><b>顺序列表</b>：按时间从早到晚列出所有施放，点任意一行也能打开详情。</li>
-      <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点上方圆角标签可以隐藏 / 显示某个人。</li>
+      <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴，<b>Shift + 滚轮</b>左右移动；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点上方圆角标签可以隐藏 / 显示某个人。</li>
       <li><b>详情面板</b>默认在右侧：<b>按住标题栏可以拖到任意位置</b>（不会再挡住想看的技能），双击标题栏回到右侧，位置会自动记住。</li>
       <li><b>数据分析</b>：顶部切到「数据分析」看这一场的图表分析：总览、伤害占比环形图（点某个人切换查看对象）、玩家一览（伤害、占比、DPS、暴击率、背/头击率、命中、施放、最高单次）、技能构成（技能环形图 + 每个技能的占比条和暴击、背击等）、加成覆盖·吃到的加成（他的伤害有多少是在哪些增益/减益生效时打出的，多个会重叠不能相加）、全队谁给的加成、起手顺序（最早打出的 12 次）。<b>有数据才显示</b>：某一块官方记录里没有，就自动跳过不显示。</li>
       <li>看完点右上角<b>「退出工具」</b>关闭后台；下次双击桌面上的「战技回放」图标即可。</li>
@@ -593,9 +595,12 @@
     layout: null,
     order: [],
     orderShown: 0,
+    orderWant: 0,
+    orderScroll: 0,
+    orderRestoring: false,
     failedRun: null,
-    progPrev: null,
-    progRate: 0,
+    loading: false,
+    loadAbort: null,
     tlZoom: 1,
     shownList: [],
     uiScale: 1,
@@ -610,6 +615,7 @@
     marksEnc: 0,
     ana: null,
     anaEnc: 0,
+    anaErr: null,
     anaPlayer: '__all',
     smOpen: false,
     smAct: -1,
@@ -847,7 +853,7 @@
     var spans = p.spans || src.spans || [];
     for (var j = 0; j < spans.length; j++) {
       var sp = spans[j];
-      if (sp[1] <= c[0] && (sp[2] === 0 || sp[2] >= c[0])) {
+      if (sp[1] <= c[0] && (sp[2] == null || sp[2] === 0 || sp[2] >= c[0])) {
         var bid = String(sp[0]);
         if (!active[bid]) { active[bid] = (run.buffs && run.buffs[bid]) || null; order.push(bid); }
       }
@@ -982,33 +988,35 @@
     $('ldPct').style.visibility = o.error ? 'hidden' : 'visible';
     $('ldHint').style.display = o.error ? 'none' : '';
     $('retryBtn').hidden = !o.error;
+    $('cancelBtn').hidden = !!o.error;
   }
 
-  function renderProgress(s) {
+  function renderProgress(s, prog) {
     var totalMB = (s.totalBytes || 0) / 1048576;
     var readMB = (s.readBytes || 0) / 1048576;
     var el = Math.max(0, (Date.now() - (s.startedAt || Date.now())) / 1000);
     var title = '正在读取记录文件';
     var detail = '';
 
-    // 用相邻两次轮询的增量估算速度（比总耗时平均准）
+    // 用相邻两次轮询的增量估算速度（比总耗时平均准）。进度状态按每次 loadRun 隔离，
+    // 避免并发/连续打开不同场次时把上一次的速度和进度混进来。
     var now = Date.now();
-    if (S.progPrev && s.readBytes >= S.progPrev.bytes) {
-      var dt = (now - S.progPrev.t) / 1000;
+    if (prog && prog.prev && s.readBytes >= prog.prev.bytes) {
+      var dt = (now - prog.prev.t) / 1000;
       if (dt > 0.1) {
-        var inst = (s.readBytes - S.progPrev.bytes) / dt;
-        if (inst > 0) S.progRate = S.progRate ? (S.progRate * 0.55 + inst * 0.45) : inst;
+        var inst = (s.readBytes - prog.prev.bytes) / dt;
+        if (inst > 0) prog.rate = prog.rate ? (prog.rate * 0.55 + inst * 0.45) : inst;
       }
     }
-    S.progPrev = { t: now, bytes: s.readBytes || 0 };
+    if (prog) prog.prev = { t: now, bytes: s.readBytes || 0 };
 
     if (s.phase === 'building') {
       title = '正在整理数据…';
       detail = '已找到 ' + fmtInt(s.castsFound || 0) + ' 次施放，正在按玩家归类…';
     } else {
       detail = '已读取 ' + readMB.toFixed(0) + ' / ' + totalMB.toFixed(0) + ' MB · 已找到 ' + fmtInt(s.castsFound || 0) + ' 次施放 · 用时 ' + el.toFixed(1) + ' 秒';
-      if (S.progRate && s.readBytes > 0) {
-        var remain = (s.totalBytes - s.readBytes) / S.progRate;
+      if (prog && prog.rate && s.readBytes > 0) {
+        var remain = (s.totalBytes - s.readBytes) / prog.rate;
         if (remain > 0.4 && remain < 60) detail += '，预计还要 ' + Math.ceil(remain) + ' 秒';
       }
     }
@@ -1034,31 +1042,60 @@
     }).catch(function () {});
   }
 
-  // 数据分析（当前场次）：有数据就生成，缺的数据对应板块自动跳过
+  // 数据分析（当前场次）：有数据就生成，缺的数据对应板块自动跳过。
+  // 请求失败不缓存，页面显示错误和重试按钮；服务端也不会缓存失败/空结果，数据恢复后重试即可。
   function loadAnalysis(enc) {
+    if (!enc) return;
     var eid = enc.id;
     S.anaEnc = eid;
+    S.ana = null;
+    S.anaErr = null;
+    if (S.view === 'ana' && S.cur && S.cur.id === eid) draw();
     fetch('/api/enc/' + eid + '/analysis', { cache: 'no-store' }).then(function (r) {
-      return r.ok ? r.json() : null;
+      if (!r.ok) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          throw new Error((j && j.error) || ('服务器返回 ' + r.status));
+        });
+      }
+      return r.json();
     }).then(function (j) {
       if (S.anaEnc !== eid) return;
+      if (!j) throw new Error('服务器返回了空数据');
       S.ana = j;
+      S.anaErr = null;
       if (S.view === 'ana' && S.cur && S.cur.id === eid) draw();
-    }).catch(function () {
-      if (S.anaEnc === eid) S.anaEnc = 0;
+    }).catch(function (err) {
+      if (S.anaEnc !== eid) return;
+      S.ana = null;
+      S.anaErr = (err && err.message) || String(err) || '加载失败';
+      if (S.view === 'ana' && S.cur && S.cur.id === eid) draw();
     });
+  }
+
+  // 地址栏只记录场次和当前标签（时间轴不写 view），刷新后仍停在原来的标签，不会丢 view
+  function syncUrl() {
+    var q = [];
+    if (S.cur) q.push('enc=' + S.cur.id);
+    if (S.view === 'list' || S.view === 'ana') q.push('view=' + S.view);
+    var url = location.pathname + (q.length ? '?' + q.join('&') : '');
+    try { history.replaceState(null, '', url); } catch (e) {}
   }
 
   function openEnc(enc) {
     S.cur = enc;
     closeDetail(true);
-    try { history.replaceState(null, '', '?enc=' + enc.id); } catch (e) {}
     S.hidden = {};
     S.q = '';
     S.failedRun = null;
     S.marks = null;
     S.ana = null;
+    S.anaEnc = 0;
+    S.anaErr = null;
     S.anaPlayer = '__all';
+    S.orderShown = 0;
+    S.orderWant = 0;
+    S.orderScroll = 0;
+    syncUrl();
     loadMarks(enc);
     S.tlZoom = defaultZoomFor(enc);
     S.resetTlScroll = true;
@@ -1074,15 +1111,24 @@
     loadRun(enc.runId, false);
   }
 
+  var LOAD_MAX_MS = 120000; // 单次等待解析的上限：超过就提示，可以点「重新解析」继续（服务端会保留已解析进度）
+
   async function loadRun(runId, retry) {
     var myId = ++S.loadId;
-    S.progPrev = null;
-    S.progRate = 0;
+    if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    S.loadAbort = ctrl;
+    S.loading = true;
+    var prog = { prev: null, rate: 0 };
+    var startedAt = Date.now();
     setLoading({ title: '正在读取记录文件', pct: 0, detail: '准备读取…' });
     try {
       var first = true;
       for (;;) {
-        var r = await fetch('/api/run/' + runId + (retry && first ? '?retry=1' : ''));
+        if (Date.now() - startedAt > LOAD_MAX_MS) {
+          throw new Error('等待解析超过 ' + Math.round(LOAD_MAX_MS / 1000) + ' 秒，已停止等待。可以点「重新解析」继续（已经读过的部分会保留）。');
+        }
+        var r = await fetch('/api/run/' + runId + (retry && first ? '?retry=1' : ''), ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' });
         first = false;
         if (myId !== S.loadId) return;
         if (r.status === 200) {
@@ -1095,18 +1141,43 @@
           var s = await r.json();
           if (myId !== S.loadId) return;
           if (s.phase === 'error') throw new Error(s.error || '解析失败');
-          renderProgress(s);
+          renderProgress(s, prog);
           await sleep(250);
           continue;
         }
-        throw new Error('服务器返回 ' + r.status);
+        var detail = '';
+        try { var ej = await r.json(); if (ej && ej.error) detail = '：' + ej.error; } catch (e) {}
+        throw new Error('服务器返回 ' + r.status + detail);
       }
+      if (myId !== S.loadId) return;
+      S.loading = false;
+      S.loadAbort = null;
       finishOpen();
     } catch (err) {
       if (myId !== S.loadId) return;
+      S.loading = false;
+      S.loadAbort = null;
+      if (err && err.name === 'AbortError') return; // 被新加载或「取消加载」主动中断
       S.failedRun = runId;
       setLoading({ title: '解析失败', error: true, detail: (err && err.message) || String(err) });
     }
+  }
+
+  function cancelLoad() {
+    if (!S.loading) return;
+    S.loadId++;
+    if (S.loadAbort) { try { S.loadAbort.abort(); } catch (e) {} }
+    S.loadAbort = null;
+    S.loading = false;
+    $('loading').hidden = true;
+    $('cancelBtn').hidden = true;
+    $('retryBtn').hidden = true;
+    if (S.cur && S.run && S.run.runId === S.cur.runId) { finishOpen(); return; }
+    S.cur = null;
+    $('content').hidden = true;
+    $('placeholder').hidden = false;
+    $('placeholder').textContent = '已取消加载。再点一次左侧场次可以继续（已经读过的部分会保留）。';
+    renderEncList(true);
   }
 
   function renderHead() {
@@ -1119,8 +1190,12 @@
   }
 
   function finishOpen() {
+    S.loading = false;
+    S.loadAbort = null;
     $('placeholder').hidden = true;
     $('loading').hidden = true;
+    $('cancelBtn').hidden = true;
+    $('retryBtn').hidden = true;
     $('content').hidden = false;
     if (S.smOpen) renderSkillMenu();
     // 只有在「数据分析」标签里才去取分析；看时间轴时不提前触发（旧场次要扫大文件，会拖慢打开）
@@ -1548,17 +1623,28 @@
     }
     rows.sort(function (a, b) { return a.t - b.t; });
     S.order = rows;
-    S.orderShown = 0;
+    // 改筛选/点玩家/调缩放都会重新 draw，这里保留之前的滚动位置和已加载的批次数，
+    // 不要每次都打回顶部、只剩第一批 220 条。orderWant 记住用户加载到第几批，
+    // 即使临时筛选后行数变少，清掉筛选还能恢复原来的批次数。
+    var keepTop = S.orderScroll || 0;
+    var keepShown = Math.max(ORDER_BATCH, S.orderWant || S.orderShown || 0);
 
     var lw = $('listWrap');
     var head = '<div class="orow head"><span class="seq">#</span><span class="ot">时间</span><span class="ow">玩家</span><span class="os">技能</span></div>';
     lw.innerHTML = head + '<div id="rowsBox"></div><div id="listMore"></div>';
-    lw.scrollTop = 0;
+    S.orderShown = 0;
     if (!rows.length) {
       $('rowsBox').innerHTML = '<div class="none">没有符合条件的施放</div>';
       return;
     }
-    appendOrderBatch(ORDER_BATCH);
+    appendOrderBatch(Math.min(rows.length, keepShown));
+    S.orderRestoring = true;
+    lw.scrollTop = keepTop;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { requestAnimationFrame(function () { S.orderRestoring = false; }); });
+    } else {
+      setTimeout(function () { S.orderRestoring = false; }, 50);
+    }
   }
 
   function appendOrderBatch(n) {
@@ -1578,6 +1664,7 @@
     }
     $('rowsBox').insertAdjacentHTML('beforeend', html);
     S.orderShown = end;
+    S.orderWant = Math.max(S.orderWant || 0, end);
     syncListSel();
     $('listMore').textContent = end < rows.length
       ? '已显示 ' + fmtInt(end) + ' / ' + fmtInt(rows.length) + ' 条 · 继续向下滚动加载更多'
@@ -1685,9 +1772,18 @@
     if (!enc) { box.innerHTML = ''; return; }
     var a = (S.ana && S.anaEnc === enc.id) ? S.ana : null;
     var keep = box.scrollTop;
-    if (!a) { box.innerHTML = '<div class="ana-empty">正在整理这一场的数据…</div>'; return; }
+    if (!a) {
+      if (S.anaErr && S.anaEnc === enc.id) {
+        box.innerHTML = '<div class="ana-empty"><b>这一场的数据分析加载失败。</b><br>' + esc(S.anaErr) +
+          '<br><button class="btn ana-retry" id="anaRetry" type="button">重试</button></div>';
+        return;
+      }
+      box.innerHTML = '<div class="ana-empty">正在整理这一场的数据…</div>';
+      return;
+    }
     if (a.empty) {
-      box.innerHTML = '<div class="ana-empty"><b>这一场没有生成分析。</b><br>' + esc(a.error || '官方记录里这一场没有保存完整数据。') + '</div>';
+      box.innerHTML = '<div class="ana-empty"><b>这一场没有生成分析。</b><br>' + esc(a.error || '官方记录里这一场没有保存完整数据。') +
+        '<br><button class="btn ana-retry" id="anaRetry" type="button">重新加载</button></div>';
       return;
     }
     var ov = a.overview || {}, players = a.players || [], skills = a.skills || [];
@@ -1928,7 +2024,8 @@
     }
     if (isAna) {
       var a = (S.ana && S.anaEnc === S.cur.id) ? S.ana : null;
-      $('statLine').textContent = a && !a.empty ? ('数据分析 · ' + ((a.players && a.players.length) || 0) + ' 人') : '';
+      $('statLine').textContent = a && !a.empty ? ('数据分析 · ' + ((a.players && a.players.length) || 0) + ' 人')
+        : (S.anaErr && S.anaEnc === S.cur.id ? '数据分析 · 加载失败' : '');
     } else {
       var n = 0;
       for (var i = 0; i < shown.length; i++) n += shown[i].k.length;
@@ -1968,6 +2065,7 @@
     $('tabTl').classList.add('on');
     $('tabList').classList.remove('on');
     $('tabAna').classList.remove('on');
+    syncUrl();
     draw();
   });
   $('tabList').addEventListener('click', function () {
@@ -1976,6 +2074,7 @@
     $('tabList').classList.add('on');
     $('tabTl').classList.remove('on');
     $('tabAna').classList.remove('on');
+    syncUrl();
     draw();
   });
   $('tabAna').addEventListener('click', function () {
@@ -1985,10 +2084,15 @@
     $('tabTl').classList.remove('on');
     $('tabList').classList.remove('on');
     closeDetail(true);
+    syncUrl();
     if (S.cur && (!S.ana || S.anaEnc !== S.cur.id)) loadAnalysis(S.cur);
     draw();
   });
   $('analysis').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#anaRetry')) {
+      if (S.cur) loadAnalysis(S.cur);
+      return;
+    }
     // 点圆环图例或玩家表格的一行 → 切换下方看谁的技能构成（名字链接照常打开新标签页）
     if (ev.target.closest && ev.target.closest('a')) return;
     var el = ev.target.closest ? ev.target.closest('[data-ana-sid]') : null;
@@ -2185,12 +2289,16 @@
   $('tlRight').addEventListener('wheel', function (ev) {
     var right = $('tlRight');
     if (ev.ctrlKey) {
+      // Ctrl + 滚轮：以鼠标位置为中心缩放时间轴（和原来的缩放交互一致）
       ev.preventDefault();
       var ax = ev.clientX - right.getBoundingClientRect().left;
       setTlZoom(S.tlZoom * (ev.deltaY < 0 ? 1.25 : 0.8), ax);
-    } else if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-      ev.preventDefault();
-      right.scrollLeft += ev.deltaY;
+    } else if (ev.shiftKey) {
+      // 只有按住 Shift 才把滚轮改成横向移动；普通上下滚轮交还页面，不拦截
+      if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+        ev.preventDefault();
+        right.scrollLeft += ev.deltaY;
+      }
     }
   }, { passive: false });
 
@@ -2238,15 +2346,31 @@
   $('listWrap').addEventListener('scroll', function () {
     if (S.view !== 'list') return;
     var lw = $('listWrap');
+    // 重建列表时恢复滚动位置会触发 scroll 事件，别把“想恢复到的位置”覆盖成被夹住后的值
+    if (!S.orderRestoring) S.orderScroll = lw.scrollTop;
     if (lw.scrollTop + lw.clientHeight >= lw.scrollHeight - 360) appendOrderBatch(ORDER_BATCH);
   });
 
   $('retryBtn').addEventListener('click', function () {
     if (S.failedRun) loadRun(S.failedRun, true);
   });
+  $('cancelBtn').addEventListener('click', cancelLoad);
 
   $('btnExit').addEventListener('click', async function () {
-    try { await fetch('/api/shutdown', { method: 'POST' }); } catch (e) {}
+    var ok = false, msg = '';
+    try {
+      var r = await fetch('/api/shutdown', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      ok = r.ok;
+      if (!ok) msg = '服务器返回 ' + r.status;
+    } catch (e) { msg = (e && e.message) || String(e); }
+    if (!ok) {
+      alert('关闭后台服务失败：' + (msg || '未知错误') + '\n可以直接关闭这个页面，或稍后再点一次「退出工具」。');
+      return;
+    }
     S.run = null; S.cur = null;
     document.body.innerHTML = '<div class="bye">已关闭后台服务，可以直接关掉这个页面。<br>下次使用时，再双击「战技回放」图标即可。</div>';
   });

@@ -1,0 +1,266 @@
+'use strict';
+// 关键逻辑的最小自动化测试（node:test，无第三方依赖）
+// 覆盖：run_dir 归一化、缓存头解析/新鲜度、official 缓存配额清理、分析失败不缓存、切换数据目录清缓存
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zhanji-test-'));
+const cacheDir = path.join(tmp, 'cache');
+const dataRoot = path.join(tmp, 'data');
+fs.mkdirSync(cacheDir, { recursive: true });
+fs.mkdirSync(dataRoot, { recursive: true });
+fs.writeFileSync(path.join(dataRoot, 'encounters.db'), '');
+
+process.env.LOA_CACHE_DIR = cacheDir;
+process.env.LOA_DATA_ROOT = dataRoot;
+process.env.LOA_NO_OPEN = '1';
+process.env.LOA_NO_WARM = '1';
+
+const app = require('../server.js');
+const testState = app.__test;
+
+const RUN = '20260101_010203';
+const TAPE = 'truth_typed_event_tape_x.jsonl';
+
+function tapePath(base, runId) {
+  return path.join(base || dataRoot, 'runs', runId || RUN, 'captures', TAPE);
+}
+function writeTape(base, size, runId) {
+  const p = tapePath(base, runId);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, Buffer.alloc(size, 'x'));
+  return p;
+}
+function cacheHeader(tape, tapeSize, lastEventMs, builtAt) {
+  return JSON.stringify({
+    v: app.DATA_VER,
+    tape: tape || TAPE,
+    tapeSize: tapeSize,
+    lastEventMs: lastEventMs,
+    builtAt: builtAt == null ? Date.now() : builtAt
+  });
+}
+function writeRunCache(runId, text) {
+  fs.writeFileSync(path.join(cacheDir, 'run_' + runId + '.json'), text);
+}
+function makeDb(base, opts) {
+  opts = opts || {};
+  fs.mkdirSync(base, { recursive: true });
+  const dbFile = path.join(base, 'encounters.db');
+  try { fs.unlinkSync(dbFile); } catch (e) {}
+  const db = new DatabaseSync(dbFile);
+  db.exec([
+    'CREATE TABLE encounters (',
+    '  id INTEGER PRIMARY KEY, started_at TEXT, closed_at TEXT, boss_name TEXT, gate_name TEXT,',
+    '  raid_name TEXT, boss_difficulty TEXT, duration_seconds INTEGER, row_count INTEGER,',
+    '  local_player_name TEXT, local_class_id INTEGER, run_dir TEXT',
+    ');',
+    'CREATE TABLE encounter_final_state (encounter_row_id INTEGER PRIMARY KEY, payload_json TEXT);',
+    'CREATE TABLE encounter_players (',
+    '  encounter_row_id INTEGER, source_id TEXT, player_name TEXT, class_id INTEGER,',
+    '  total_damage REAL, damage_share REAL',
+    ');'
+  ].join('\n'));
+  if (opts.encounter) {
+    const e = opts.encounter;
+    db.prepare(
+      'INSERT INTO encounters (id, started_at, closed_at, boss_name, gate_name, raid_name, boss_difficulty, duration_seconds, row_count, local_player_name, local_class_id, run_dir) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      e.id, e.started_at || null, e.closed_at || null, e.boss_name || '', e.gate_name || '',
+      e.raid_name || '', e.boss_difficulty || '', e.duration_seconds || 0, e.row_count || 0,
+      e.local_player_name || '', e.local_class_id == null ? null : e.local_class_id, e.run_dir || ''
+    );
+  }
+  if (opts.payload && opts.encounter) {
+    db.prepare('INSERT INTO encounter_final_state (encounter_row_id, payload_json) VALUES (?, ?)')
+      .run(opts.encounter.id, JSON.stringify(opts.payload));
+  }
+  db.close();
+  return dbFile;
+}
+
+test('run_dir 归一化：正/反斜杠和末尾分隔符都能匹配 runId', function () {
+  assert.equal(app.runDirName('D:\\LOA\\runs\\' + RUN + '\\'), RUN);
+  assert.equal(app.runDirName('/opt/loa/runs/' + RUN + '//'), RUN);
+  assert.equal(app.runDirName('D:/LOA/runs/' + RUN), RUN);
+  assert.equal(app.runDirName(RUN), RUN);
+  assert.equal(app.runDirName(''), '');
+  assert.equal(app.runDirName(null), '');
+});
+
+test('缓存头解析与新鲜度：need=0 时不能把追加后的缓存当成已覆盖', function () {
+  testState.setDataRoot(dataRoot);
+  const size = 32;
+  writeTape(dataRoot, size);
+  writeRunCache(RUN, cacheHeader(TAPE, size, 1700000000000, Date.now()));
+
+  const h = app.readCacheHeader(RUN);
+  assert.ok(h);
+  assert.equal(h.tape, TAPE);
+  assert.equal(h.tapeSize, size);
+  assert.equal(h.lastEventMs, 1700000000000);
+  assert.equal(app.isFreshMeta(RUN, h), true);
+
+  // 数据库此时不是有效 sqlite，latestEncounterEndForRun 返回 0；追加超过小尾巴阈值后必须判为过期
+  fs.appendFileSync(tapePath(dataRoot), Buffer.alloc(2 * 1024 * 1024, 'y'));
+  assert.equal(app.latestEncounterEndForRun(RUN), 0);
+  assert.equal(app.isFreshMeta(RUN, h), false);
+});
+
+test('缓存新鲜度：有场次结束时间时，lastEventMs 覆盖即可复用', function () {
+  testState.setDataRoot(dataRoot);
+  const start = '2026-01-01T00:00:00.000Z';
+  const end = '2026-01-01T00:01:00.000Z';
+  makeDb(dataRoot, {
+    encounter: {
+      id: 7,
+      started_at: start,
+      closed_at: end,
+      duration_seconds: 60,
+      run_dir: path.join(dataRoot, 'runs', RUN) + '\\'
+    }
+  });
+  const endMs = Date.parse(end);
+  assert.equal(app.latestEncounterEndForRun(RUN), endMs);
+
+  const fresh = JSON.parse(cacheHeader(TAPE, 32, endMs + 5000, Date.now()));
+  const stale = JSON.parse(cacheHeader(TAPE, 32, endMs - 60000, Date.now()));
+  assert.equal(app.isFreshMeta(RUN, fresh), true);
+  assert.equal(app.isFreshMeta(RUN, stale), false);
+});
+
+test('official 缓存纳入统一配额，并保留当前正在使用的场次缓存', function () {
+  const dir = path.join(tmp, 'prune-count');
+  fs.mkdirSync(dir, { recursive: true });
+  const keepRun = '20260101_111111';
+  const names = [
+    'run_' + keepRun + '.json',
+    'official_run_' + keepRun + '.json',
+    'official_777.json',
+    'official_1.json',
+    'official_2.json',
+    'official_3.json',
+    'run_20260101_222222.json'
+  ];
+  for (const f of names) {
+    const text = f === 'run_20260101_222222.json' ? 'garbage' : cacheHeader(TAPE, 10, 1);
+    fs.writeFileSync(path.join(dir, f), text);
+  }
+  app.pruneCache(keepRun, {
+    dir: dir,
+    maxFiles: 3,
+    maxBytes: 1024 * 1024,
+    keepFiles: ['official_777.json']
+  });
+  assert.deepEqual(fs.readdirSync(dir).sort(), [
+    'official_777.json',
+    'official_run_' + keepRun + '.json',
+    'run_' + keepRun + '.json'
+  ].sort());
+});
+
+test('缓存配额也按字节清理 official 文件', function () {
+  const dir = path.join(tmp, 'prune-bytes');
+  fs.mkdirSync(dir, { recursive: true });
+  const files = ['official_1.json', 'official_2.json', 'official_3.json', 'official_4.json'];
+  for (let i = 0; i < files.length; i++) {
+    const p = path.join(dir, files[i]);
+    fs.writeFileSync(p, 'x'.repeat(20));
+    const t = new Date(Date.now() - (i + 1) * 1000);
+    fs.utimesSync(p, t, t);
+  }
+  app.pruneCache(null, {
+    dir: dir,
+    maxFiles: 10,
+    maxBytes: 50,
+    keepFiles: ['official_1.json']
+  });
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['official_1.json', 'official_2.json']);
+});
+
+test('分析失败/空结果不缓存，数据恢复后可以重新生成', function () {
+  const base = path.join(tmp, 'analysis');
+  fs.mkdirSync(base, { recursive: true });
+  fs.writeFileSync(path.join(base, 'encounters.db'), 'not a sqlite database');
+  testState.setDataRoot(base);
+
+  const first = app.readEncounterAnalysis(42);
+  assert.equal(first.empty, true);
+  assert.ok(first.error);
+  assert.equal(testState.caches.analysisCache.size, 0);
+
+  makeDb(base, {
+    encounter: {
+      id: 42,
+      started_at: '2026-01-01T00:00:00.000Z',
+      closed_at: '2026-01-01T00:01:00.000Z',
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', RUN)
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1234, dps: 20.5, hitCount: 10, critRate: 0.2 },
+      uiRows: [{
+        sourceId: '1',
+        playerName: '测试玩家',
+        classId: 101,
+        totalDamage: 1234,
+        dps: 20.5,
+        hitCount: 10,
+        critCount: 2
+      }]
+    }
+  });
+
+  const second = app.readEncounterAnalysis(42);
+  assert.equal(second.empty, false);
+  assert.equal(second.overview.total, 1234);
+  assert.equal(testState.caches.analysisCache.size, 1);
+  assert.equal(app.readEncounterAnalysis(42), second); // 成功结果命中缓存
+});
+
+test('切换数据目录会清空所有数据相关缓存和正在跑的任务', function () {
+  const base2 = path.join(tmp, 'reset-target');
+  fs.mkdirSync(base2, { recursive: true });
+  fs.writeFileSync(path.join(base2, 'encounters.db'), '');
+
+  testState.setDataRoot(dataRoot);
+  const caches = testState.caches;
+  caches.marksCache.set(1, {});
+  caches.analysisCache.set(2, {});
+  caches.officialCache.set('3', {});
+  caches.officialRunIdx.set(RUN, {});
+  caches.memCache.set(RUN, {});
+  caches.runStates.set(RUN, {});
+  const job = { running: true, canceled: false, phase: 'reading' };
+  caches.jobs.set(RUN, job);
+  testState.ownProfCache = { at: 1, val: {} };
+  testState.skillNamesCache = new Map([['1', '旧技能']]);
+  testState.iconMapCache = { 1: 'old.png' };
+
+  const beforeGen = testState.dataGen;
+  process.env.LOA_DATA_ROOT = base2;
+  assert.equal(app.refreshDataRoot(), true);
+
+  assert.equal(testState.base, path.resolve(base2));
+  assert.equal(testState.dataGen, beforeGen + 1);
+  assert.equal(caches.marksCache.size, 0);
+  assert.equal(caches.analysisCache.size, 0);
+  assert.equal(caches.officialCache.size, 0);
+  assert.equal(caches.officialRunIdx.size, 0);
+  assert.equal(caches.memCache.size, 0);
+  assert.equal(caches.runStates.size, 0);
+  assert.equal(caches.jobs.size, 0);
+  assert.equal(job.canceled, true);
+  assert.equal(job.running, false);
+  assert.equal(testState.ownProfCache, null);
+  assert.equal(testState.skillNamesCache, null);
+  assert.equal(testState.iconMapCache, null);
+
+  process.env.LOA_DATA_ROOT = dataRoot;
+  app.refreshDataRoot();
+});

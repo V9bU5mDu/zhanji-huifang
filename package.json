@@ -5,6 +5,7 @@
   "description": "战技回放 - 《命运方舟》战斗复盘工具，读取 LOA METER 中文版战斗记录，以时间轴回看技能施放顺序、暴击与 Buff 覆盖",
   "scripts": {
     "start": "node server.js",
+    "test": "node --test test/server.test.js test/api.test.js",
     "build": "node tools/build_exe.js"
   },
   "devDependencies": {

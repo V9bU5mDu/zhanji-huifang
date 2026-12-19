@@ -173,15 +173,46 @@ let DATA = detectDataRoot();
 let BASE = DATA.base;
 let RUNS_DIR = BASE ? path.join(BASE, 'runs') : null;
 let DB_FILE = BASE ? path.join(BASE, 'encounters.db') : null;
+// 数据目录每换一次就 +1：旧的解析任务据此判断自己已经过期，不再写缓存/增量状态
+let dataGen = 0;
+
+function samePath(a, b) {
+  if (a == null || b == null) return a === b;
+  const na = path.resolve(String(a));
+  const nb = path.resolve(String(b));
+  return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+// 切换战绩数据库时，所有跟旧库 / 旧数据目录绑定的内存状态统一作废，
+// 否则新旧库里同号的场次 id / runId 会串数据；正在跑的解析任务也要取消并移出 jobs，避免留下悬空任务。
+function resetDataCaches() {
+  dataGen++;
+  if (typeof marksCache !== 'undefined') marksCache.clear();
+  if (typeof analysisCache !== 'undefined') analysisCache.clear();
+  if (typeof officialCache !== 'undefined') officialCache.clear();
+  if (typeof officialRunIdx !== 'undefined') officialRunIdx.clear();
+  if (typeof memCache !== 'undefined') memCache.clear();
+  if (typeof runStates !== 'undefined') runStates.clear();
+  if (typeof jobs !== 'undefined') {
+    for (const [, jb] of jobs) {
+      if (jb) { jb.canceled = true; jb.running = false; jb.phase = 'canceled'; }
+    }
+    jobs.clear();
+  }
+  ownProfCache = null;
+  skillNamesCache = null;
+  iconMapCache = null;
+}
 
 // 重新自动识别（官方插件升级到新的版本目录、或启动时插件还没跑过数据）
 function refreshDataRoot() {
   const d = detectDataRoot();
   if (!d || !d.base) return false;
-  if (d.base !== BASE) {
+  if (!samePath(d.base, BASE)) {
     DATA = d; BASE = d.base;
     RUNS_DIR = path.join(BASE, 'runs');
     DB_FILE = path.join(BASE, 'encounters.db');
+    resetDataCaches();
   } else if (d.source) {
     DATA = d;
   }
@@ -247,6 +278,14 @@ function parseIsoMs(s) {
   return Number.isFinite(t) ? t : 0;
 }
 
+// 把数据库里的 run_dir（可能是正斜杠/反斜杠、可能带末尾分隔符）统一成 run 目录名
+function runDirName(runDir) {
+  const s = String(runDir == null ? '' : runDir).replace(/[\\/]+$/, '');
+  if (!s) return '';
+  const parts = s.split(/[\\/]/);
+  return parts[parts.length - 1] || '';
+}
+
 function json(res, code, obj) {
   const body = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, {
@@ -273,7 +312,8 @@ function readEncounters() {
 function readSkillNames() {
   const map = new Map();
   if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) return map;
-  const db = new DatabaseSync(DB_FILE, { readOnly: true });
+  let db;
+  try { db = new DatabaseSync(DB_FILE, { readOnly: true }); } catch (e) { return map; }
   try {
     const rows = db.prepare(
       "SELECT skill_id, skill_name FROM encounter_skill_rows WHERE skill_id IS NOT NULL AND skill_name IS NOT NULL AND skill_name <> ''"
@@ -284,14 +324,17 @@ function readSkillNames() {
       const nm = String(r.skill_name).replace(/\s*\(\d+\)\s*$/, '').trim();
       if (nm && !/^Skill\s*\d+$/i.test(nm) && !map.has(id)) map.set(id, nm);
     }
-  } finally { db.close(); }
+  } catch (e) {
+    // 官方插件版本更新、表还没建好时别让 /api/bootstrap 整个 500；能读到多少算多少
+  } finally { try { db.close(); } catch (e) {} }
   return map;
 }
 
 function readPlayerMeta() {
   const names = new Map(), classes = new Map(), ids = new Set();
   if (!DatabaseSync || !DB_FILE || !fileExists(DB_FILE)) return { names, classes, ids };
-  const db = new DatabaseSync(DB_FILE, { readOnly: true });
+  let db;
+  try { db = new DatabaseSync(DB_FILE, { readOnly: true }); } catch (e) { return { names, classes, ids }; }
   try {
     const rows = db.prepare(
       'SELECT source_id, player_name, class_id FROM encounter_players WHERE source_id IS NOT NULL'
@@ -306,7 +349,9 @@ function readPlayerMeta() {
       }
       if (r.class_id != null && !classes.has(sid)) classes.set(sid, r.class_id);
     }
-  } finally { db.close(); }
+  } catch (e) {
+    // 同上：缺表/缺列时返回已经读到的部分，不把整个接口打挂
+  } finally { try { db.close(); } catch (e) {} }
   return { names, classes, ids };
 }
 
@@ -559,9 +604,7 @@ function encounterWindowsForRun(runName) {
   try {
     const rows = db.prepare('SELECT id, started_at, closed_at, duration_seconds, run_dir FROM encounters WHERE run_dir LIKE ?').all('%' + runName + '%');
     for (const e of rows) {
-      let rd = '';
-      try { rd = path.basename(String(e.run_dir || '').replace(/[\\/]+$/, '')); } catch (err) {}
-      if (rd !== runName) continue;
+      if (runDirName(e.run_dir) !== runName) continue;
       const t0 = Date.parse(e.started_at);
       const t1 = Date.parse(e.closed_at) || (t0 + Math.max(0, Number(e.duration_seconds) || 0) * 1000);
       if (!Number.isFinite(t0) || !Number.isFinite(t1) || !(t1 > t0)) continue;
@@ -691,7 +734,8 @@ function loadOfficialRunIndex(runName, dir, files) {
 
 function scanOfficialTape(encId, ex) {
   if (!ex || !ex.run_dir || !ex.started_at || !ex.closed_at) return null;
-  const runName = path.basename(String(ex.run_dir).replace(/[\\/]+$/, ''));
+  const runName = runDirName(ex.run_dir);
+  if (!runName) return null;
   let dir = null;
   if (RUNS_DIR) { const d = path.join(RUNS_DIR, runName, 'captures'); if (fileExists(d)) dir = d; }
   if (!dir) { const d = path.join(String(ex.run_dir), 'captures'); if (fileExists(d)) dir = d; }
@@ -1587,8 +1631,12 @@ function readEncounterAnalysis(encId) {
       result = { id: encId, empty: true, error: '读取分析数据失败：' + String((e && e.message) || e) };
     } finally { if (db) try { db.close(); } catch (e) {} }
   }
-  analysisCache.set(encId, result);
-  while (analysisCache.size > ANALYSIS_CACHE_MAX) analysisCache.delete(analysisCache.keys().next().value);
+  // 只缓存成功生成的分析。战斗刚结束/数据库暂不可读时得到的空结果或错误结果不缓存，
+  // 等数据恢复后再请求会重新读取，不会把一次失败永久留在缓存里。
+  if (result && !result.empty) {
+    analysisCache.set(encId, result);
+    while (analysisCache.size > ANALYSIS_CACHE_MAX) analysisCache.delete(analysisCache.keys().next().value);
+  }
   return result;
 }
 
@@ -1673,7 +1721,7 @@ function tapeInfoForRun(id, tapeName) {
   try {
     if (!RUNS_DIR || !tapeName) return null;
     const st = fs.statSync(path.join(RUNS_DIR, id, 'captures', tapeName));
-    return { size: st.size };
+    return { size: st.size, mtimeMs: st.mtimeMs };
   } catch (e) { return null; }
 }
 // 同一场运行里最新一场“已结束”战斗的结束时间，用来判断缓存是否已经覆盖到它
@@ -1685,9 +1733,7 @@ function latestEncounterEndForRun(runId) {
     const rows = db.prepare('SELECT started_at, closed_at, duration_seconds, run_dir FROM encounters WHERE run_dir LIKE ?').all('%' + runId + '%');
     let max = 0;
     for (const e of rows) {
-      let rd = '';
-      try { rd = path.basename(String(e.run_dir || '')); } catch (err) {}
-      if (rd !== runId) continue;
+      if (runDirName(e.run_dir) !== runId) continue;
       const start = parseIsoMs(e.started_at);
       const end = parseIsoMs(e.closed_at) || (start + Math.max(0, Number(e.duration_seconds) || 0) * 1000);
       if (end > max) max = end;
@@ -1705,10 +1751,13 @@ function isFreshMeta(id, meta) {
   // 只多了一点点（正在边打边写的心跳/零碎事件）且刚刚才解析过：先用现有结果，别为这点尾巴反复重算
   if (ti.size - meta.tapeSize <= 1536 * 1024 && Date.now() - (meta.builtAt || 0) < 120000) return true;
   // 记录文件变长了：如果缓存已经覆盖到本场运行里最新一场已结束战斗的结束时间，就沿用现有结果，
-  // 免得插件在后台继续写心跳/后续战斗时反复解析
-  if (typeof meta.lastEventMs === 'number' && meta.lastEventMs > 0) {
+  // 免得插件在后台继续写心跳/后续战斗时反复解析。
+  // need === 0 表示数据库里查不到可用的场次结束时间（读库失败 / 还没落库 / run_dir 对不上），
+  // 不能当成“已经覆盖”：否则 tape 追加后缓存会一直被当成新鲜的，所以这里必须要求 need > 0。
+  const lastEventMs = Number(meta.lastEventMs);
+  if (Number.isFinite(lastEventMs) && lastEventMs > 0) {
     const need = latestEncounterEndForRun(id);
-    if (!need || meta.lastEventMs >= need - 1000) return true;
+    if (need > 0 && lastEventMs >= need - 1000) return true;
   }
   return false;
 }
@@ -1718,8 +1767,8 @@ function isFreshCache(id, d) {
 }
 
 // 只读文件开头判断缓存版本与记录文件是否已变化，不整份解析（列表里判断“是否已缓存”用，避免一次读几十 MB）
-function readCacheHeader(id) {
-  const p = cachePath(id);
+function readCacheHeader(id, filePath) {
+  const p = filePath || cachePath(id);
   let fd;
   try {
     fd = fs.openSync(p, 'r');
@@ -1742,27 +1791,61 @@ function cacheValid(id) {
   return isFreshMeta(id, h);
 }
 
-// 缓存自动清理：旧版缓存直接删；run 缓存最多保留 80 份 / 150MB，超了从最旧的删
+// 缓存自动清理：旧版 run 缓存直接删；run 缓存、单场 official 归因缓存、official_run 汇总缓存
+// 共用同一份配额（最多 80 份 / 150MB），超了从最久没用的删。
 const CACHE_MAX_BYTES = 150 * 1024 * 1024;
 const CACHE_MAX_FILES = 80;
-function pruneCache(keepId) {
+function cacheFileKind(f) {
+  if (/^run_\d{8}_\d{6}\.json$/.test(f)) return 'run';
+  if (/^official_run_\d{8}_\d{6}\.json$/.test(f)) return 'official_run';
+  if (/^official_\d+\.json$/.test(f)) return 'official_enc';
+  return null;
+}
+// keepId 是当前正在使用的 run：保留它的 run 缓存、对应 run 的 official_run 汇总，
+// 以及这份 run 下各场次的 official 归因缓存。
+function pruneCache(keepId, opts) {
+  opts = opts || {};
+  const dir = opts.dir || CACHE_DIR;
+  const maxBytes = opts.maxBytes != null ? opts.maxBytes : CACHE_MAX_BYTES;
+  const maxFiles = opts.maxFiles != null ? opts.maxFiles : CACHE_MAX_FILES;
+  const keep = new Set();
+  if (Array.isArray(opts.keepFiles)) for (const f of opts.keepFiles) keep.add(f);
+  if (keepId) {
+    keep.add('run_' + keepId + '.json');
+    keep.add('official_run_' + keepId + '.json');
+    if (!opts.dir) {
+      try { for (const w of encounterWindowsForRun(keepId)) keep.add('official_' + w.id + '.json'); } catch (e) {}
+    }
+  }
   let files = [];
-  try { files = fs.readdirSync(CACHE_DIR).filter(f => /^run_\d{8}_\d{6}\.json$/.test(f)); } catch (e) { return; }
+  try { files = fs.readdirSync(dir); } catch (e) { return; }
   const items = [];
   for (const f of files) {
-    const fp = path.join(CACHE_DIR, f);
+    const kind = cacheFileKind(f);
+    if (!kind) continue;
+    const fp = path.join(dir, f);
     try {
       const st = fs.statSync(fp);
-      items.push({ id: f.slice(4, -5), fp, size: st.size, mt: st.mtimeMs });
+      items.push({ f, kind, fp, size: st.size, mt: st.mtimeMs });
     } catch (e) {}
   }
   items.sort((a, b) => b.mt - a.mt);
   let total = 0, kept = 0;
+  // 正在使用的缓存先占好名额，保证不会被配额清理删掉
   for (const it of items) {
-    if (it.id === keepId) { total += it.size; kept++; continue; }
-    if (!readCacheHeader(it.id)) { try { fs.unlinkSync(it.fp); } catch (e) {} continue; } // 旧版本/损坏的缓存直接删；当前版本的就算“落后一点”也先留着
-    if (total + it.size > CACHE_MAX_BYTES || kept >= CACHE_MAX_FILES) {
-      try { fs.unlinkSync(it.fp); continue; } catch (e) {}
+    if (!keep.has(it.f)) continue;
+    it.protected = true;
+    total += it.size; kept++;
+  }
+  for (const it of items) {
+    if (it.protected) continue;
+    if (it.kind === 'run' && !readCacheHeader(it.f.slice(4, -5), it.fp)) { // 旧版本/损坏的缓存直接删；当前版本的就算“落后一点”也先留着
+      try { fs.unlinkSync(it.fp); } catch (e) {}
+      continue;
+    }
+    if (total + it.size > maxBytes || kept >= maxFiles) {
+      try { fs.unlinkSync(it.fp); } catch (e) { total += it.size; kept++; }
+      continue;
     }
     total += it.size; kept++;
   }
@@ -1777,6 +1860,9 @@ function loadRunCache(id) {
   }
   const p = cachePath(id);
   if (!fs.existsSync(p)) return null;
+  // 先只读文件头判断版本和记录文件是否变化，避免为已经过期的几十 MB 缓存整份 JSON.parse
+  const h = readCacheHeader(id);
+  if (!h || !isFreshMeta(id, h)) return null;
   try {
     const d = JSON.parse(fs.readFileSync(p, 'utf8'));
     if (!isFreshCache(id, d)) return null; // 旧版缓存或记录文件已变化，重新解析
@@ -1898,17 +1984,30 @@ function scanRegion(region, ctx) {
 async function parseRun(runId, opts) {
   const old = jobs.get(runId);
   if (old && old.running) return old;
-  for (const [id, jb] of jobs) {
-    if (jb.running && id !== runId) jb.canceled = true;
+  const warm = !!(opts && opts.warm);
+  // 只有前台解析会抢占其他任务；后台预热永远让路，不取消任何正在跑的任务
+  if (!warm) {
+    for (const [id, jb] of jobs) {
+      if (jb.running && id !== runId) jb.canceled = true;
+    }
   }
 
+  const gen = dataGen;
   const job = {
     runId, running: true, phase: 'reading', percent: 0,
     readBytes: 0, totalBytes: 0, castsFound: 0,
     startedAt: Date.now(), error: null, canceled: false,
-    warm: !!(opts && opts.warm)
+    warm: warm
   };
   jobs.set(runId, job);
+  function canceledBeforeFinish() {
+    return job.canceled || gen !== dataGen;
+  }
+  function finishCanceled() {
+    if (jobs.get(runId) === job) jobs.delete(runId); // 不要误删新数据目录下同号 runId 的新任务
+    job.running = false; job.phase = 'canceled';
+    return job;
+  }
 
   try {
     if (!RUNS_DIR || !fileExists(RUNS_DIR)) throw new Error('没有找到 LOA METER 的战绩数据目录');
@@ -1937,16 +2036,15 @@ async function parseRun(runId, opts) {
     let read = start, consumed = start, lastTick = 0, carry = null;
     const stream = fs.createReadStream(tape, { start: start, highWaterMark: job.warm ? 1024 * 1024 : 8 * 1024 * 1024 });
     for await (const chunk of stream) {
-      if (job.canceled) {
-        // 被用户操作打断（或后台预热让位）：把已经解析到的位置记下来，下次从这里接着读，不白扫
-        if (consumed > start) {
+      if (canceledBeforeFinish()) {
+        // 被用户操作打断（或后台预热让位）：把已经解析到的位置记下来，下次从这里接着读，不白扫。
+        // 如果数据目录已经换了（gen 变了），旧库的增量状态直接丢弃，不能写进新库的状态里。
+        if (consumed > start && gen === dataGen && jobs.get(runId) === job) {
           runStates.delete(runId);
           runStates.set(runId, { tape: tapes[tapes.length - 1], offset: consumed, ctx });
           while (runStates.size > RUN_STATES_MAX) runStates.delete(runStates.keys().next().value);
         }
-        jobs.delete(runId);
-        job.running = false; job.phase = 'canceled';
-        return job;
+        return finishCanceled();
       }
       read += chunk.length;
       let work;
@@ -1975,6 +2073,8 @@ async function parseRun(runId, opts) {
     carry = null;
     job.readBytes = consumed;
     job.castsFound = ctx.casts.length;
+    // 读完后、写缓存前再确认一次：期间数据目录换了/被抢占，就不要再把旧数据写进新库的缓存
+    if (canceledBeforeFinish()) return finishCanceled();
     job.phase = 'building';
     job.percent = 99;
 
@@ -1984,12 +2084,14 @@ async function parseRun(runId, opts) {
     while (runStates.size > RUN_STATES_MAX) runStates.delete(runStates.keys().next().value);
 
     const data = buildRunData(ctx, runId, tapes[tapes.length - 1], consumed, dbMeta);
+    if (canceledBeforeFinish()) return finishCanceled();
     fs.writeFileSync(cachePath(runId), JSON.stringify(data));
     rememberRun(runId, data);
     try { pruneCache(runId); } catch (e) {}
 
     job.percent = 100; job.phase = 'done'; job.running = false;
   } catch (err) {
+    if (gen !== dataGen) { return finishCanceled(); }
     job.error = String((err && err.message) || err);
     job.phase = 'error'; job.running = false;
   }
@@ -2189,6 +2291,31 @@ function bootstrap() {
   };
 }
 
+// 本地接口加固：/api/shutdown 只接受本页面自己发出的 JSON 请求。
+// 跨站网页的表单 POST 带不了 application/json，也过不了 Origin / Sec-Fetch-Site 检查。
+function isLocalHostname(h) {
+  const x = String(h || '').toLowerCase();
+  return x === '127.0.0.1' || x === 'localhost' || x === '[::1]' || x === '::1';
+}
+function isSameOriginRequest(req) {
+  const origin = req.headers.origin;
+  if (origin) {
+    let o;
+    try { o = new URL(origin); } catch (e) { return false; }
+    if (o.protocol !== 'http:') return false;
+    if (!isLocalHostname(o.hostname)) return false;
+    const host = String(req.headers.host || '').toLowerCase();
+    if (host && o.host.toLowerCase() !== host) return false;
+  }
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+  return true;
+}
+function isJsonRequest(req) {
+  const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  return ct === 'application/json';
+}
+
 function sendBuffer(res, buf, type, cache) {
   if (!buf) return json(res, 404, { error: '没有这个文件' });
   res.writeHead(200, {
@@ -2202,8 +2329,10 @@ function sendBuffer(res, buf, type, cache) {
 const server = http.createServer(async (req, res) => {
   try {
     lastUserActivityAt = Date.now();
-    const u = new URL(req.url, 'http://127.0.0.1');
-    const p = decodeURIComponent(u.pathname);
+    let u;
+    try { u = new URL(req.url, 'http://127.0.0.1'); } catch (e) { return json(res, 400, { error: '请求地址不合法' }); }
+    let p;
+    try { p = decodeURIComponent(u.pathname); } catch (e) { return json(res, 400, { error: '请求地址编码不合法' }); }
 
     if (p === '/' || p === '/index.html') {
       return sendBuffer(res, readAsset('public/index.html'), 'text/html; charset=utf-8', false);
@@ -2242,7 +2371,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, readEncounterAnalysis(eid));
     }
 
-    if (p === '/api/shutdown' && req.method === 'POST') {
+    if (p === '/api/shutdown') {
+      if (req.method !== 'POST') return json(res, 405, { error: '只支持 POST' });
+      if (!isJsonRequest(req) || !isSameOriginRequest(req)) {
+        return json(res, 403, { error: '拒绝关闭：只接受本页面发出的请求' });
+      }
       json(res, 200, { ok: true });
       setTimeout(() => process.exit(0), 200);
       return;
@@ -2264,7 +2397,13 @@ const server = http.createServer(async (req, res) => {
       if (cached) return json(res, 200, cached);
 
       const retryReq = u.searchParams.get('retry') === '1';
-      if (retryReq) { jobs.delete(runId); runStates.delete(runId); }
+      if (retryReq) {
+        // 正在跑的旧任务先标记取消再移出 jobs，避免它稍后仍写缓存或误删新任务
+        const oldJob = jobs.get(runId);
+        if (oldJob) oldJob.canceled = true;
+        jobs.delete(runId);
+        runStates.delete(runId);
+      }
       let job = jobs.get(runId);
       // 上次解析直接报错的，别每次轮询都重来一遍，把错误原样返回让页面提示
       if (job && job.phase === 'error' && !retryReq) {
@@ -2502,4 +2641,53 @@ function listenCandidate(idx) {
     onListening(port);
   });
 }
-listenCandidate(0);
+if (require.main === module || IS_SEA) listenCandidate(0);
+
+// 供 node:test 直接 require 时使用（SEA 单文件入口不受影响，仍然由上面的 listenCandidate 启动）
+module.exports = {
+  APP_VER,
+  DATA_VER,
+  CACHE_MAX_BYTES,
+  CACHE_MAX_FILES,
+  parseIsoMs,
+  runDirName,
+  samePath,
+  readCacheHeader,
+  cacheFileKind,
+  isFreshMeta,
+  isFreshCache,
+  cacheValid,
+  latestEncounterEndForRun,
+  pruneCache,
+  loadRunCache,
+  readEncounterAnalysis,
+  readEncounters,
+  readSkillNames,
+  readPlayerMeta,
+  bootstrap,
+  refreshDataRoot,
+  resetDataCaches,
+  isSameOriginRequest,
+  isJsonRequest,
+  __test: {
+    setDataRoot(base) {
+      BASE = base ? path.resolve(base) : null;
+      RUNS_DIR = BASE ? path.join(BASE, 'runs') : null;
+      DB_FILE = BASE ? path.join(BASE, 'encounters.db') : null;
+      DATA = { base: BASE, source: BASE ? 'test' : null };
+      resetDataCaches();
+    },
+    get dataGen() { return dataGen; },
+    get cacheDir() { return CACHE_DIR; },
+    get base() { return BASE; },
+    get dbFile() { return DB_FILE; },
+    get runsDir() { return RUNS_DIR; },
+    get ownProfCache() { return ownProfCache; },
+    set ownProfCache(v) { ownProfCache = v; },
+    get skillNamesCache() { return skillNamesCache; },
+    set skillNamesCache(v) { skillNamesCache = v; },
+    get iconMapCache() { return iconMapCache; },
+    set iconMapCache(v) { iconMapCache = v; },
+    caches: { marksCache, analysisCache, officialCache, officialRunIdx, memCache, runStates, jobs }
+  }
+};
