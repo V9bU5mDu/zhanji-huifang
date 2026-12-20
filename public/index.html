@@ -569,7 +569,7 @@
       <li><b>顺序列表</b>：按时间从早到晚列出所有施放，点任意一行也能打开详情。</li>
       <li>上方<b>全貌条</b>可以点击 / 拖动跳到整场任意位置；<b>Ctrl + 滚轮</b>缩放时间轴，<b>Shift + 滚轮</b>左右移动；筛选框点开可以按图标挑某个技能，也可以直接打字搜索；点上方圆角标签可以隐藏 / 显示某个人。</li>
       <li><b>详情面板</b>默认在右侧：<b>按住标题栏可以拖到任意位置</b>（不会再挡住想看的技能），双击标题栏回到右侧，位置会自动记住。</li>
-      <li><b>数据分析</b>：顶部切到「数据分析」看这一场的图表分析：总览、伤害占比环形图（点某个人切换查看对象）、玩家一览（伤害、占比、DPS、暴击率、背/头击率、命中、施放、最高单次）、技能构成（技能环形图 + 每个技能的占比条和暴击、背击等）、加成覆盖·吃到的加成（他的伤害有多少是在哪些增益/减益生效时打出的，多个会重叠不能相加）、全队谁给的加成、起手顺序（最早打出的 12 次）。<b>有数据才显示</b>：某一块官方记录里没有，就自动跳过不显示。</li>
+      <li><b>数据分析</b>：顶部切到「数据分析」看这一场的图表分析：总览、伤害占比环形图（点某个人切换查看对象）、玩家一览（伤害、占比、DPS、暴击率、背/头击率、命中、施放、最高单次）、技能构成（技能环形图 + 每个技能的占比条和暴击、背击等）、加成覆盖·吃到的加成（他的伤害有多少是在哪些增益/减益生效时打出的，多个会重叠不能相加）、辅助数据（只列辅助职业的烙印、增伤、Z、T 四项覆盖率）、起手顺序（最早打出的 20 次）。<b>有数据才显示</b>：某一块官方记录里没有，就自动跳过不显示。</li>
       <li>看完点右上角<b>「退出工具」</b>关闭后台；下次双击桌面上的「战技回放」图标即可。</li>
     </ul>
     <div class="hc-foot">第一次用：先打开一次官方 LOA METER 中文版并打完至少一场战斗，本工具会自动找它的战斗记录。如果左边提示找不到，点「重新检测」即可。</div>
@@ -1762,7 +1762,7 @@
       if (c[0] >= enc.start && c[0] <= enc.end) list.push(c);
     }
     list.sort(function (x, y) { return x[0] - y[0]; });
-    return list.length ? list.slice(0, 12) : null;
+    return list.length ? list.slice(0, 20) : null;
   }
 
   function renderAnalysis() {
@@ -1959,15 +1959,15 @@
       h += '</div>';
     }
 
-    // ---- 辅助：谁给的加成 ----
+    // ---- 辅助数据 ----
     var caster = a.buffByCaster || [];
     if (caster.length) {
-      h += '<div class="ana-sec">辅助：谁给的加成<span class="sub">只列辅助职业给的队伍增益 · 每个辅助的增益覆盖了本队多少伤害 · 同一队的增益彼此重叠，不能相加</span></div>';
+      h += '<div class="ana-sec">辅助数据<span class="sub">只列辅助职业：烙印 / 增伤 / Z / T 四项覆盖率（口径同原版插件） · 各项分别计算，不能相加</span></div>';
       h += '<div class="ana-buffgrid">';
       for (var cix = 0; cix < caster.length; cix++) {
         var c = caster[cix];
         var cnm = '<span class="pl">' + anaClsIcon(c.cls) + playerLink(c.name) + (c.role === 'support' ? '<span class="tag sup">辅助</span>' : '') + '</span>';
-        var ctip = c.name + '：队伍增益覆盖 ' + fmtDmg(c.covered) + (c.rate != null ? '（占本队伤害 ' + c.rate.toFixed(1) + '%）' : '');
+        var ctip = c.name + '：辅助数据（烙印 / 增伤 / Z / T，悬停各项看覆盖伤害与覆盖率）';
         h += '<div class="ana-brow" title="' + esc(ctip) + '"><div class="who">' + cnm + '</div><div class="chips">' + c.rows.map(anaBuffChip).join('') + '</div></div>';
       }
       h += '</div>';

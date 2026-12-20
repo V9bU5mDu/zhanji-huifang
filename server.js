@@ -1014,47 +1014,53 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
     }
     buffByPlayer.sort(function (a, b) { return (orderMap.get(a.sid) || 0) - (orderMap.get(b.sid) || 0); });
   }
-  // 每个施放者：他给的队伍增益覆盖了多少伤害（覆盖率分母 = 所在队伍总伤害；多个增益会重叠，不能相加）
-  const partyTotal = new Map();
-  if (Array.isArray(bs.parties)) {
-    for (const pt of bs.parties) {
-      if (pt && pt.partyGroupIndex != null) partyTotal.set(Number(pt.partyGroupIndex), num(pt.totalDamage));
-    }
-  }
+  // 辅助数据：原版插件在终态载荷的 byCaster[].finalEffectiveness 里已经算好每个辅助的 4 项覆盖率
+  // （brand = 烙印；buff_837/838/839.png = 增伤 / Z / T）。不同职业、不同技能对应的原始 buff 编号会变，
+  // 这里只认插件汇总好的 key，不再自己从 partyBuffedBy 里挑队伍增益（避免把护盾等也算进来）。
+  const SUPPORT_METRICS = [
+    { keys: ['brand'], name: '烙印', icon: 'buff_60.png' },
+    { keys: ['buff_837.png', 'buff_837'], name: '增伤', icon: 'buff_837.png' },
+    { keys: ['buff_838.png', 'buff_838'], name: 'Z', icon: 'buff_838.png' },
+    { keys: ['buff_839.png', 'buff_839'], name: 'T', icon: 'buff_839.png' }
+  ];
   const buffByCaster = [];
   if (Array.isArray(bs.byCaster)) {
+    const seenCasters = new Set();
     for (const c of bs.byCaster) {
       if (!c) continue;
       const sid = c.casterSourceId != null ? String(c.casterSourceId) : '';
       const p = bySid.get(sid);
       if (!p) continue;
-      // 只列辅助职业：输出职业身上的常驻/方舟被动等队伍增益不是“他给的加成”，不展示
+      // 只列辅助职业；输出职业自带的团队增益不展示
       if (p.role !== 'support') continue;
-      const pt = partyTotal.get(Number(c.partyGroupIndex)) || 0;
-      const pb = c.partyBuffedBy && typeof c.partyBuffedBy === 'object' ? c.partyBuffedBy : {};
-      const cand = Object.keys(pb).map(function (k) { return { covered: num(pb[k]), bi: buffInfo(k) }; })
-        .filter(function (x) { return x.covered > 0; });
-      const seen = new Map();
-      for (const x of cand) {
-        const ex = seen.get(x.bi.name);
-        if (!ex || x.covered > ex.covered) seen.set(x.bi.name, x);
-      }
-      const rows = Array.from(seen.values())
-        .sort(function (a, b) { return b.covered - a.covered; })
-        .slice(0, 8)
-        .map(function (x) {
-          return { id: x.bi.id, name: x.bi.name, icon: x.bi.icon, sup: x.bi.sup, sub: x.bi.sub, cat: x.bi.cat, covered: Math.round(x.covered), rate: pt > 0 ? pct100(x.covered / pt) : null };
+      if (seenCasters.has(sid)) continue;
+      const fe = c.finalEffectiveness && typeof c.finalEffectiveness === 'object' ? c.finalEffectiveness : null;
+      if (!fe) continue;
+      const rows = [];
+      for (const m of SUPPORT_METRICS) {
+        let v = null;
+        for (const k of m.keys) if (fe[k] && typeof fe[k] === 'object') { v = fe[k]; break; }
+        if (!v) continue;
+        const covered = Math.max(0, Math.round(num(v.buffedDamage)));
+        const total = Math.max(0, Math.round(num(v.totalDamage)));
+        const raw = v.rate != null && Number.isFinite(Number(v.rate)) ? Number(v.rate) : (total > 0 ? covered / total : NaN);
+        const rate = Number.isFinite(raw) ? Math.round(Math.max(0, Math.min(1, raw)) * 1000) / 10 : null;
+        rows.push({
+          id: m.keys[0], name: m.name,
+          icon: iconFileOk(m.icon) ? m.icon : '',
+          sup: true, sub: 'supportbuff', cat: 'buff',
+          covered: covered, total: total, rate: rate
         });
+      }
       if (!rows.length) continue;
-      const cov = num(c.partyBuffTotalDamage);
-      buffByCaster.push({
-        sid: sid, name: p.name, cls: p.cls, role: p.role,
-        covered: Math.round(cov), partyTotal: Math.round(pt),
-        rate: pt > 0 ? pct100(cov / pt) : null,
-        rows: rows
-      });
+      seenCasters.add(sid);
+      buffByCaster.push({ sid: sid, name: p.name, cls: p.cls, role: p.role, rows: rows });
     }
-    buffByCaster.sort(function (a, b) { return (b.covered || 0) - (a.covered || 0); });
+    buffByCaster.sort(function (a, b) {
+      const ar = a.rows[0] && a.rows[0].rate != null ? a.rows[0].rate : -1;
+      const br = b.rows[0] && b.rows[0].rate != null ? b.rows[0].rate : -1;
+      return br - ar;
+    });
   }
 
   // ---- 伤害来源拆解 ----

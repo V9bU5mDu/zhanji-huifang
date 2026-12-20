@@ -265,7 +265,7 @@ test('切换数据目录会清空所有数据相关缓存和正在跑的任务',
   app.refreshDataRoot();
 });
 
-test('辅助加成只列辅助职业，输出职业的团队增益不出现', function () {
+test('辅助数据只列辅助职业，并且只保留烙印 / 增伤 / Z / T 四项', function () {
   const base = path.join(tmp, 'analysis-caster');
   fs.mkdirSync(base, { recursive: true });
   makeDb(base, {
@@ -284,7 +284,7 @@ test('辅助加成只列辅助职业，输出职业的团队增益不出现', fu
       ],
       buffStats: {
         buffCatalog: {
-          '111': { name: '辅助增益', category: 'buff', subCategory: 'supportbuff' },
+          '111': { name: '护盾', icon: 'buff_18.png', category: 'buff', subCategory: 'classskill' },
           '222': { name: '输出团队增益', category: 'buff', subCategory: 'classskill' }
         },
         parties: [{ partyGroupIndex: 1, totalDamage: 1000 }],
@@ -293,8 +293,23 @@ test('辅助加成只列辅助职业，输出职业的团队增益不出现', fu
           { sourceId: 'd1', buffedBy: { '222': 900 }, debuffedBy: {} }
         ],
         byCaster: [
-          { casterSourceId: 's1', partyGroupIndex: 1, partyBuffTotalDamage: 100, partyBuffedBy: { '111': 100 } },
-          { casterSourceId: 'd1', partyGroupIndex: 1, partyBuffTotalDamage: 900, partyBuffedBy: { '222': 900 } }
+          {
+            casterSourceId: 's1', partyGroupIndex: 1, partyBuffTotalDamage: 100,
+            partyBuffedBy: { '111': 100 },
+            finalEffectiveness: {
+              brand: { buffedDamage: 90, totalDamage: 100, rate: 0.9 },
+              'buff_837.png': { buffedDamage: 80, totalDamage: 100, rate: 0.8 },
+              'buff_838.png': { buffedDamage: 70, totalDamage: 100, rate: 0.7 },
+              'buff_839.png': { buffedDamage: 60, totalDamage: 100, rate: 0.6 }
+            }
+          },
+          {
+            casterSourceId: 'd1', partyGroupIndex: 1, partyBuffTotalDamage: 900,
+            partyBuffedBy: { '222': 900 },
+            finalEffectiveness: {
+              brand: { buffedDamage: 900, totalDamage: 900, rate: 1 }
+            }
+          }
         ]
       }
     }
@@ -303,7 +318,11 @@ test('辅助加成只列辅助职业，输出职业的团队增益不出现', fu
   const res = app.readEncounterAnalysis(51);
   assert.equal(res.empty, false);
   assert.deepEqual(res.buffByCaster.map(function (c) { return c.name; }), ['辅助甲']);
-  assert.deepEqual(res.buffByCaster[0].rows.map(function (r) { return r.name; }), ['辅助增益']);
+  const rows = res.buffByCaster[0].rows;
+  assert.deepEqual(rows.map(function (r) { return r.name; }), ['烙印', '增伤', 'Z', 'T']);
+  assert.deepEqual(rows.map(function (r) { return r.rate; }), [90, 80, 70, 60]);
+  assert.deepEqual(rows.map(function (r) { return r.covered; }), [90, 80, 70, 60]);
+  assert.deepEqual(rows.map(function (r) { return r.icon; }), ['buff_60.png', 'buff_837.png', 'buff_838.png', 'buff_839.png']);
 });
 
 test('分析补上本地记录里有施放但终态载荷漏掉的玩家', function () {
