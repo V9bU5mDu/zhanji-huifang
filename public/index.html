@@ -1959,10 +1959,10 @@
       h += '</div>';
     }
 
-    // ---- 全队：谁给的加成 ----
+    // ---- 辅助：谁给的加成 ----
     var caster = a.buffByCaster || [];
     if (caster.length) {
-      h += '<div class="ana-sec">全队：谁给的加成<span class="sub">每个施放者的队伍增益覆盖了本队多少伤害 · 同一队的增益彼此重叠，不能相加</span></div>';
+      h += '<div class="ana-sec">辅助：谁给的加成<span class="sub">只列辅助职业给的队伍增益 · 每个辅助的增益覆盖了本队多少伤害 · 同一队的增益彼此重叠，不能相加</span></div>';
       h += '<div class="ana-buffgrid">';
       for (var cix = 0; cix < caster.length; cix++) {
         var c = caster[cix];

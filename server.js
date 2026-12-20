@@ -1028,12 +1028,12 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
       const sid = c.casterSourceId != null ? String(c.casterSourceId) : '';
       const p = bySid.get(sid);
       if (!p) continue;
+      // 只列辅助职业：输出职业身上的常驻/方舟被动等队伍增益不是“他给的加成”，不展示
+      if (p.role !== 'support') continue;
       const pt = partyTotal.get(Number(c.partyGroupIndex)) || 0;
       const pb = c.partyBuffedBy && typeof c.partyBuffedBy === 'object' ? c.partyBuffedBy : {};
-      let cand = Object.keys(pb).map(function (k) { return { covered: num(pb[k]), bi: buffInfo(k) }; })
+      const cand = Object.keys(pb).map(function (k) { return { covered: num(pb[k]), bi: buffInfo(k) }; })
         .filter(function (x) { return x.covered > 0; });
-      // 输出职业身上常挂着“方舟被动”类的全队常驻增益（战斗祝福 / 热情之舞之类），人人都有，不是他给的，跳过
-      if (p.role !== 'support') cand = cand.filter(function (x) { return x.bi.sub !== 'arkpassive'; });
       const seen = new Map();
       for (const x of cand) {
         const ex = seen.get(x.bi.name);
@@ -1062,7 +1062,7 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
   // 再把这位辅助的贡献按他各项增益的覆盖伤害 × 强度比例拆开（同一个人同一时间可以叠多个增益，所以是近似分配，合计与插件总账一致）。
   // 数值依据：能从游戏增益表/描述直接读到的用原值（换算成“生效期间占总伤害的比例” x/(1+x)）；
   // 攻击力加成的增益（绘日 / 解忧画卷 / 天籁之音等）不是固定的伤害百分比，
-  // 而是“加上施放者基本攻击力的若干成”，我们用本机 200 多场辅助贡献总账反推平均等效强度约 15%。
+  // 而是“加上施放者基本攻击力的若干成”，这里按增益总账取等效强度估值约 15%。
   // 超觉醒类（米尔铭刻 319506）只加超觉醒技能，按等效 3% 算。
   // 自身增益的增伤系数（从游戏增益表 SkillBuff.passiveoption 读出）：
   // ap=攻击力提升 ev=进化型伤害提升 sd=技能伤害提升 crit=暴击率提升 cd=暴击伤害提升；数值是“生效期间”的增伤，不带覆盖率
@@ -1151,7 +1151,7 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
   }
 
   const BD_STRENGTH = {
-    '314010': 0.15,   // 绘日（攻击力加成）实测等效增伤
+    '314010': 0.15,   // 绘日（攻击力加成）估算等效增伤
     '314181': 0.15,   // 解忧画卷（攻击力加成）
     '314184': 0.15,   // 解忧画卷（另一档编号）
     '310506': 0.1071, // 月隐 12%
@@ -1589,6 +1589,102 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
   };
 }
 
+// 数据分析的玩家一览来自官方终态载荷；个别场次（短时间重开、掉线等）记录事件里有施放，
+// 但终态载荷没把这个人纳入结算。为了和时间轴的玩家行保持一致，把同一时间窗口里只出现在
+// 本地记录缓存里的施放者补进来（伤害按 0 计，技能按记录事件汇总）。
+function augmentAnalysisWithRunCasters(analysis, run, start, end) {
+  if (!analysis || analysis.empty || !run || !Array.isArray(run.players)) return;
+  if (!(start > 0) || !(end > start)) return;
+  const players = Array.isArray(analysis.players) ? analysis.players : [];
+  const skills = Array.isArray(analysis.skills) ? analysis.skills : [];
+  const haveNames = new Set();
+  for (const p of players) if (p && p.name) haveNames.add(String(p.name).trim().toLowerCase());
+  const meta = getSkillMeta();
+  let skillNames = null;
+  let added = 0;
+  const durS = (end - start) / 1000;
+  const round1 = function (v) { return Math.round(v * 10) / 10; };
+  const round3 = function (v) { return Math.round(v * 1000) / 1000; };
+  for (const rp of run.players) {
+    if (!rp) continue;
+    const name = rp.name != null ? String(rp.name).trim() : '';
+    if (!name || name.toLowerCase() === 'null') continue;
+    if (haveNames.has(name.toLowerCase())) continue;
+    const casts = Array.isArray(rp.k) ? rp.k.filter(function (c) {
+      return Array.isArray(c) && c[0] >= start && c[0] <= end;
+    }) : [];
+    if (!casts.length) continue;
+
+    let hits = 0, crits = 0, dmg = 0, maxHit = 0, backHits = 0, frontHits = 0, stagger = 0;
+    const bySkill = new Map();
+    for (const c of casts) {
+      const chits = Number(c[2]) || 0;
+      const ccrits = Number(c[3]) || 0;
+      const cdmg = Math.max(0, Number(c[4]) || 0);
+      const cmax = Math.max(0, Number(c[5]) || 0);
+      const cback = Number(c[6]) || 0;
+      const cfront = Number(c[7]) || 0;
+      const cstag = Number(c[8]) || 0;
+      hits += chits; crits += ccrits; dmg += cdmg; if (cmax > maxHit) maxHit = cmax;
+      if (chits > 0) { backHits += cback; frontHits += cfront; }
+      stagger += cstag;
+      const sk = c[1] != null ? Number(c[1]) : 0;
+      const key = String(sk);
+      let a = bySkill.get(key);
+      if (!a) { a = { sk: sk, casts: 0, hits: 0, crits: 0, dmg: 0, maxHit: 0, back: 0, front: 0, stagger: 0 }; bySkill.set(key, a); }
+      a.casts++; a.hits += chits; a.crits += ccrits; a.dmg += cdmg;
+      if (cmax > a.maxHit) a.maxHit = cmax;
+      if (chits > 0) { a.back += cback; a.front += cfront; }
+      a.stagger += cstag;
+    }
+    const clsRaw = rp.classId != null && Number.isFinite(Number(rp.classId)) ? Number(rp.classId) : null;
+    const role = clsRaw != null && SUPPORT_CLASS_IDS.has(clsRaw) ? 'support' : 'dps';
+    const critRate = hits > 0 ? round3(crits / hits) : null;
+    const backRate = hits > 0 ? round3(backHits / hits) : null;
+    const frontRate = hits > 0 ? round3(frontHits / hits) : null;
+    players.push({
+      sid: 'run:' + name, name: name, cls: clsRaw, role: role,
+      share: 0, teamCon: null, raidCon: null, il: null,
+      dmg: dmg, dps: round1(durS > 0 ? dmg / durS : 0),
+      hits: hits, crits: crits, critRate: critRate,
+      addDmg: null, hyper: null, stagger: stagger,
+      counter: null, block: null, incap: null, incapMs: null,
+      casts: casts.length, maxHit: maxHit, backRate: backRate, frontRate: frontRate,
+      pos: (backRate || 0) >= (frontRate || 0) ? 'back' : 'front',
+      party: null
+    });
+    haveNames.add(name.toLowerCase());
+    added++;
+
+    for (const sk of bySkill.values()) {
+      const info = meta[String(sk.sk)] || null;
+      if (!skillNames) skillNames = skillNamesCache || readSkillNames();
+      const icon = info && iconFileOk(info[1]) ? String(info[1]) : '';
+      const nm = (info && info[0]) || skillNames.get(String(sk.sk)) || (sk.sk === 0 ? '其他（未归类）' : '');
+      skills.push({
+        sid: 'run:' + name, sk: sk.sk,
+        name: nm, icon: icon,
+        dmg: sk.dmg,
+        share: dmg > 0 ? round3(Math.min(1, sk.dmg / dmg)) : 0,
+        dps: round1(durS > 0 ? sk.dmg / durS : 0),
+        hits: sk.hits, crits: sk.crits,
+        critRate: sk.hits > 0 ? round3(sk.crits / sk.hits) : null,
+        casts: sk.casts,
+        maxHit: sk.maxHit,
+        stagger: sk.stagger,
+        back: sk.hits > 0 ? round3(sk.back / sk.hits) : null,
+        front: sk.hits > 0 ? round3(sk.front / sk.hits) : null
+      });
+    }
+  }
+  if (!added) return;
+  players.sort(function (a, b) { return b.dmg - a.dmg; });
+  skills.sort(function (a, b) { return b.dmg - a.dmg; });
+  analysis.players = players;
+  analysis.skills = skills;
+  if (analysis.overview) analysis.overview.players = players.length;
+}
+
 function readEncounterAnalysis(encId) {
   if (analysisCache.has(encId)) return analysisCache.get(encId);
   let result;
@@ -1625,6 +1721,18 @@ function readEncounterAnalysis(encId) {
           result = { id: encId, empty: true, error: '这一场官方记录里没有保存完整的战斗数据（战斗结束时的汇总缺失），所以生成不了分析。' };
         } else {
           result = buildEncounterAnalysis(encId, ex, payload, rawRows);
+          if (!result.empty) {
+            let runId = runDirName(ex.run_dir);
+            if (!runId && ex.started_at) runId = matchRun(listRunDirs(), parseIsoMs(ex.started_at));
+            if (runId) {
+              const run = loadRunCache(runId);
+              if (run) {
+                const start = parseIsoMs(ex.started_at);
+                const end = parseIsoMs(ex.closed_at) || (start + Math.max(0, Number(ex.duration_seconds) || 0) * 1000);
+                augmentAnalysisWithRunCasters(result, run, start, end);
+              }
+            }
+          }
         }
       }
     } catch (e) {

@@ -12,6 +12,7 @@ dist/
 # 本地开发用运行时与旧启动器（打包后的 exe 已内置 Node 运行时）
 runtime/
 launcher.js
+video/
 
 # 依赖与系统文件
 node_modules/

@@ -66,7 +66,7 @@ function main() {
     } catch (e) {}
   }
 
-  // 已出现过的技能（本机缓存里的施放记录），用来给少数没有名字/职业的技能补兜底图标
+  // 已出现过的技能（已有缓存里的施放记录），用来给少数没有名字/职业的技能补兜底图标
   const used = new Set();
   try {
     for (const f of fs.readdirSync(CACHE_DIR)) {

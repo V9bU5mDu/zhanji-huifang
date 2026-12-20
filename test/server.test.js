@@ -264,3 +264,101 @@ test('切换数据目录会清空所有数据相关缓存和正在跑的任务',
   process.env.LOA_DATA_ROOT = dataRoot;
   app.refreshDataRoot();
 });
+
+test('辅助加成只列辅助职业，输出职业的团队增益不出现', function () {
+  const base = path.join(tmp, 'analysis-caster');
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 51,
+      started_at: '2026-01-03T00:00:00.000Z',
+      closed_at: '2026-01-03T00:01:00.000Z',
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', RUN) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1000, dps: 16.7, hitCount: 20, critRate: 0.5 },
+      uiRows: [
+        { sourceId: 's1', playerName: '辅助甲', classId: 204, isSupportB5A7: true, totalDamage: 100, dps: 1.7, hitCount: 5, critCount: 2 },
+        { sourceId: 'd1', playerName: '输出乙', classId: 404, isSupportB5A7: false, totalDamage: 900, dps: 15, hitCount: 15, critCount: 8 }
+      ],
+      buffStats: {
+        buffCatalog: {
+          '111': { name: '辅助增益', category: 'buff', subCategory: 'supportbuff' },
+          '222': { name: '输出团队增益', category: 'buff', subCategory: 'classskill' }
+        },
+        parties: [{ partyGroupIndex: 1, totalDamage: 1000 }],
+        bySource: [
+          { sourceId: 's1', buffedBy: { '111': 100 }, debuffedBy: {} },
+          { sourceId: 'd1', buffedBy: { '222': 900 }, debuffedBy: {} }
+        ],
+        byCaster: [
+          { casterSourceId: 's1', partyGroupIndex: 1, partyBuffTotalDamage: 100, partyBuffedBy: { '111': 100 } },
+          { casterSourceId: 'd1', partyGroupIndex: 1, partyBuffTotalDamage: 900, partyBuffedBy: { '222': 900 } }
+        ]
+      }
+    }
+  });
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(51);
+  assert.equal(res.empty, false);
+  assert.deepEqual(res.buffByCaster.map(function (c) { return c.name; }), ['辅助甲']);
+  assert.deepEqual(res.buffByCaster[0].rows.map(function (r) { return r.name; }), ['辅助增益']);
+});
+
+test('分析补上本地记录里有施放但终态载荷漏掉的玩家', function () {
+  const base = path.join(tmp, 'analysis-run-casters');
+  const runId = '20260104_010203';
+  const start = '2026-01-04T00:00:00.000Z';
+  const end = '2026-01-04T00:01:00.000Z';
+  const startMs = Date.parse(start), endMs = Date.parse(end);
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 52,
+      started_at: start,
+      closed_at: end,
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', runId) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1000, dps: 16.7, hitCount: 10, critRate: 0.5 },
+      uiRows: [
+        { sourceId: '1', playerName: '甲', classId: 204, isSupportB5A7: true, totalDamage: 1000, dps: 16.7, hitCount: 10, critCount: 5 }
+      ]
+    }
+  });
+  writeTape(base, 32, runId);
+  writeRunCache(runId, JSON.stringify({
+    v: app.DATA_VER,
+    tape: TAPE,
+    tapeSize: 32,
+    lastEventMs: endMs,
+    builtAt: Date.now(),
+    players: [
+      { name: '甲', classId: 204, k: [[startMs + 1000, 21100, 0, 0, 0, 0, 0, 0, 0]] },
+      { name: '额外玩家', classId: 404, k: [
+        [startMs + 1000, 26020, 0, 0, 0, 0, 0, 0, 0],
+        [startMs + 2000, 26570, 0, 0, 0, 0, 0, 0, 0],
+        [endMs + 1, 26020, 1, 1, 100, 100, 0, 0, 0]
+      ] },
+      { name: '窗口外玩家', classId: 101, k: [[endMs + 1000, 16041, 1, 0, 50, 50, 0, 0, 0]] }
+    ],
+    buffs: {}
+  }));
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(52);
+  assert.equal(res.empty, false);
+  assert.deepEqual(res.players.map(function (p) { return p.name; }), ['甲', '额外玩家']);
+  assert.equal(res.overview.players, 2);
+  const extra = res.players[1];
+  assert.equal(extra.sid, 'run:额外玩家');
+  assert.equal(extra.cls, 404);
+  assert.equal(extra.dmg, 0);
+  assert.equal(extra.casts, 2);
+  assert.equal(extra.hits, 0);
+  assert.equal(extra.critRate, null);
+  const extraSkills = res.skills.filter(function (s) { return s.sid === 'run:额外玩家'; });
+  assert.deepEqual(extraSkills.map(function (s) { return s.sk; }).sort(), [26020, 26570]);
+  assert.equal(extraSkills.reduce(function (n, s) { return n + s.casts; }, 0), 2);
+});
