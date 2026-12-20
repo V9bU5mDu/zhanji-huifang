@@ -19,7 +19,7 @@ try {
 const IS_SEA = !!SEA;
 if (IS_SEA) { try { process.emitWarning = function () {}; } catch (e) {} }
 
-const APP_VER = '1.2.1';
+const APP_VER = '1.2.2';
 const APP_DIR = IS_SEA ? path.dirname(process.execPath) : __dirname;
 const PUBLIC_DIR = path.join(APP_DIR, 'public');
 const ICONS_DIR = path.join(PUBLIC_DIR, 'icons', 'skills');
