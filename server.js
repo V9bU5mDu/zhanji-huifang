@@ -855,13 +855,20 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
   }
 
   // ---- 玩家一览 ----
+  // 本地玩家没确认角色/身份时，终态载荷里的这一行没有名字也没有职业（如 selfSummary.localSourceId 指向的行）。
+  // 给它和时间轴一致的占位名，避免分析页出现空名字，也避免后面补玩家时把同一个人当成两个玩家。
+  const selfSum0 = payload.selfSummary || {};
+  const localSid = selfSum0.localSourceId != null ? String(selfSum0.localSourceId) : '';
   const players = [];
   const bySid = new Map();
   for (const r of rawRows) {
     if (!r) continue;
     const sid = r.sourceId != null ? String(r.sourceId) : '';
     const rawName = r.playerName != null ? r.playerName : (r.sourceName != null ? r.sourceName : r.sourceLabel);
-    const name = rawName != null ? String(rawName).trim() : '';
+    let name = rawName != null ? String(rawName).trim() : '';
+    if ((!name || name.toLowerCase() === 'null') && sid) {
+      name = sid === localSid ? '本地玩家（未记录名字）' : ('未知玩家 #' + sid);
+    }
     if (!name && !sid) continue;
     if (name.toLowerCase() === 'null') continue;
     const mk = markBySid.get(sid) || markByName.get(name) || null;
@@ -1630,8 +1637,17 @@ function augmentAnalysisWithRunCasters(analysis, run, start, end) {
   if (!(start > 0) || !(end > start)) return;
   const players = Array.isArray(analysis.players) ? analysis.players : [];
   const skills = Array.isArray(analysis.skills) ? analysis.skills : [];
+  const bySid = new Map();
   const haveNames = new Set();
-  for (const p of players) if (p && p.name) haveNames.add(String(p.name).trim().toLowerCase());
+  for (const p of players) {
+    if (!p) continue;
+    if (p.sid) bySid.set(String(p.sid), p);
+    if (p.name) haveNames.add(String(p.name).trim().toLowerCase());
+  }
+  function isPlaceholderName(n) {
+    n = n == null ? '' : String(n).trim();
+    return !n || n === '本地玩家（未记录名字）' || n.indexOf('未知玩家 #') === 0;
+  }
   const meta = getSkillMeta();
   let skillNames = null;
   let added = 0;
@@ -1643,6 +1659,33 @@ function augmentAnalysisWithRunCasters(analysis, run, start, end) {
     const name = rp.name != null ? String(rp.name).trim() : '';
     if (!name || name.toLowerCase() === 'null') continue;
     if (haveNames.has(name.toLowerCase())) continue;
+    // 本地记录里的玩家如果其实就是终态载荷里同一个人（按 sourceId，或本地占位名 / 未知玩家 #ID），
+    // 只补全载荷里缺失的名字/职业，不要再新增一行。典型情况：本地玩家没确认角色，
+    // 载荷里是空名字的辅助行，本地记录里叫「本地玩家（未记录名字）」。
+    let matched = null;
+    if (Array.isArray(rp.sids)) {
+      for (const s of rp.sids) {
+        const hit = bySid.get(String(s));
+        if (hit) { matched = hit; break; }
+      }
+    }
+    if (!matched && name === '本地玩家（未记录名字）') {
+      for (const p of players) {
+        if (p && isPlaceholderName(p.name)) { matched = p; break; }
+      }
+    } else if (!matched && name.indexOf('未知玩家 #') === 0) {
+      matched = bySid.get(name.slice('未知玩家 #'.length)) || null;
+    }
+    if (matched) {
+      if (isPlaceholderName(matched.name)) matched.name = name;
+      if (matched.cls == null && rp.classId != null) {
+        matched.cls = rp.classId;
+        if (matched.role !== 'support' && SUPPORT_CLASS_IDS.has(Number(rp.classId))) matched.role = 'support';
+      }
+      haveNames.add(name.toLowerCase());
+      if (matched.name) haveNames.add(String(matched.name).trim().toLowerCase());
+      continue;
+    }
     const casts = Array.isArray(rp.k) ? rp.k.filter(function (c) {
       return Array.isArray(c) && c[0] >= start && c[0] <= end;
     }) : [];
@@ -2367,7 +2410,7 @@ function buildRunData(ctx, runId, tapeName, offset, dbMeta) {
 
     const players = [];
     for (const pl of playersByName.values()) {
-      const o = { name: pl.name, classId: pl.classId, k: pl.k };
+      const o = { name: pl.name, classId: pl.classId, sids: Array.from(pl.sids), k: pl.k };
       if (pl.spans) o.spans = pl.spans;
       players.push(o);
     }

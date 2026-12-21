@@ -410,6 +410,123 @@ test('分析技能行：载荷缺少真实技能名时，图标以本地 skill_m
   assert.equal(res.skills[0].icon, 'bl_skill_01_0.png');
 });
 
+test('分析不把未确认角色的本地玩家重复算成两个人（与时间轴一致）', function () {
+  const base = path.join(tmp, 'analysis-unidentified-local');
+  const runId = '20260107_010203';
+  const start = '2026-01-07T00:00:00.000Z';
+  const end = '2026-01-07T00:01:00.000Z';
+  const startMs = Date.parse(start), endMs = Date.parse(end);
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 55,
+      started_at: start,
+      closed_at: end,
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', runId) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 10000, dps: 166.7, hitCount: 100, critRate: 0.5 },
+      selfSummary: { localPlayerKnown: true, localPlayerName: null, localSourceId: 515 },
+      uiRows: [
+        { sourceId: '11', playerName: '甲', classId: 604, isSupportB5A7: false, totalDamage: 4000, dps: 66.7, hitCount: 40, critCount: 20 },
+        { sourceId: '12', playerName: '乙', classId: 102, isSupportB5A7: false, totalDamage: 3000, dps: 50, hitCount: 30, critCount: 15 },
+        { sourceId: '13', playerName: '丙', classId: 203, isSupportB5A7: false, totalDamage: 2000, dps: 33.3, hitCount: 20, critCount: 10 },
+        { sourceId: '515', playerName: null, classId: null, isSupportB5A7: true, totalDamage: 1000, dps: 16.7, hitCount: 10, critCount: 5 }
+      ],
+      sourceSkillRows: [
+        { sourceId: '11', skillId: 33020, totalDamage: 4000, hitCount: 40, critCount: 20, castCount: 20 },
+        { sourceId: '12', skillId: 16021, totalDamage: 3000, hitCount: 30, critCount: 15, castCount: 15 },
+        { sourceId: '13', skillId: 34010, totalDamage: 2000, hitCount: 20, critCount: 10, castCount: 10 },
+        { sourceId: '515', skillId: 31410, totalDamage: 1000, hitCount: 10, critCount: 5, castCount: 5 }
+      ],
+      buffStats: {
+        parties: [{ partyGroupIndex: 1, totalDamage: 10000 }],
+        byCaster: [
+          { casterSourceId: '515', finalEffectiveness: { brand: { buffedDamage: 900, totalDamage: 1000, rate: 0.9 } } }
+        ]
+      }
+    }
+  });
+  writeTape(base, 32, runId);
+  // 旧版 run 缓存没有 sids 字段：时间轴里本地玩家显示为占位名
+  writeRunCache(runId, JSON.stringify({
+    v: app.DATA_VER,
+    tape: TAPE,
+    tapeSize: 32,
+    lastEventMs: endMs,
+    builtAt: Date.now(),
+    players: [
+      { name: '甲', classId: 604, k: [[startMs + 1000, 33020, 1, 1, 100, 100, 0, 0, 0]] },
+      { name: '乙', classId: 102, k: [[startMs + 1000, 16021, 1, 1, 100, 100, 0, 0, 0]] },
+      { name: '丙', classId: 203, k: [[startMs + 1000, 34010, 1, 1, 100, 100, 0, 0, 0]] },
+      { name: '本地玩家（未记录名字）', classId: null, k: [[startMs + 1000, 31410, 1, 0, 50, 50, 0, 0, 0]] }
+    ],
+    buffs: {}
+  }));
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(55);
+  assert.equal(res.empty, false);
+  assert.equal(res.players.length, 4);
+  assert.equal(res.overview.players, 4);
+  assert.deepEqual(res.players.map(function (p) { return p.name; }).sort(), ['丙', '乙', '本地玩家（未记录名字）', '甲'].sort());
+  assert.equal(res.players.some(function (p) { return String(p.sid).indexOf('run:') === 0; }), false);
+  const local = res.players.find(function (p) { return p.sid === '515'; });
+  assert.equal(local.name, '本地玩家（未记录名字）');
+  assert.equal(local.role, 'support');
+  assert.equal(res.buffByCaster.length, 1);
+  assert.equal(res.buffByCaster[0].sid, '515');
+  assert.equal(res.buffByCaster[0].name, '本地玩家（未记录名字）');
+});
+
+test('分析按 run 缓存的 sids 合并：终态载荷没名字时用本地记录里的真实名字补全', function () {
+  const base = path.join(tmp, 'analysis-merge-by-sid');
+  const runId = '20260108_010203';
+  const start = '2026-01-08T00:00:00.000Z';
+  const end = '2026-01-08T00:01:00.000Z';
+  const startMs = Date.parse(start), endMs = Date.parse(end);
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 56,
+      started_at: start,
+      closed_at: end,
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', runId) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1000, dps: 16.7, hitCount: 10, critRate: 0.5 },
+      selfSummary: { localPlayerKnown: true, localPlayerName: null, localSourceId: 616 },
+      uiRows: [
+        { sourceId: '21', playerName: '甲', classId: 604, isSupportB5A7: false, totalDamage: 1000, dps: 16.7, hitCount: 10, critCount: 5 },
+        { sourceId: '616', playerName: null, classId: null, isSupportB5A7: true, totalDamage: 0, dps: 0, hitCount: 0, critCount: 0 }
+      ]
+    }
+  });
+  writeTape(base, 32, runId);
+  writeRunCache(runId, JSON.stringify({
+    v: app.DATA_VER,
+    tape: TAPE,
+    tapeSize: 32,
+    lastEventMs: endMs,
+    builtAt: Date.now(),
+    players: [
+      { name: '甲', classId: 604, sids: ['21'], k: [[startMs + 1000, 33020, 1, 1, 100, 100, 0, 0, 0]] },
+      { name: '墨灵本人', classId: 602, sids: ['616'], k: [[startMs + 1000, 31410, 1, 0, 0, 0, 0, 0, 0]] }
+    ],
+    buffs: {}
+  }));
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(56);
+  assert.equal(res.empty, false);
+  assert.equal(res.players.length, 2);
+  const local = res.players.find(function (p) { return p.sid === '616'; });
+  assert.equal(local.name, '墨灵本人');
+  assert.equal(local.cls, 602);
+  assert.equal(local.role, 'support');
+  assert.equal(res.players.some(function (p) { return String(p.sid).indexOf('run:') === 0; }), false);
+});
+
 test('分析补上本地记录里有施放但终态载荷漏掉的玩家', function () {
   const base = path.join(tmp, 'analysis-run-casters');
   const runId = '20260104_010203';
