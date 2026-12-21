@@ -908,11 +908,18 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
     const skId = r.skillId != null ? Number(r.skillId) : 0;
     const hits = num(r.hitCount), casts = num(r.castCount);
     if (!dmg && !hits && !casts) continue;
-    const nm = r.skillName != null ? String(r.skillName).trim() : '';
+    const meta = skId ? (getSkillMeta()[String(skId)] || null) : null;
+    let nm = r.skillName != null ? String(r.skillName).trim() : '';
+    const genericName = !nm || /^Skill\s+\d+$/i.test(nm);
+    if (genericName) nm = (meta && meta[0]) ? String(meta[0]) : '';
+    let icon = iconFileOk(r.skillIcon) ? String(r.skillIcon) : '';
+    // 载荷里没有真实技能名时（如官方把刀锋 25000 写成 Skill 25000 并带上诗人的咏叹调图标），
+    // 图标以本地 skill_meta 为准，避免分析页显示成别的职业的技能
+    if (genericName && meta && meta[1] && iconFileOk(meta[1])) icon = String(meta[1]);
     skills.push({
       sid: sid, sk: skId,
       name: nm || (skId === 0 ? '其他（未归类）' : ''),
-      icon: iconFileOk(r.skillIcon) ? String(r.skillIcon) : '',
+      icon: icon,
       dmg: dmg,
       share: p.dmg > 0 ? r3(Math.min(1, dmg / p.dmg)) : 0,
       dps: r1(num(r.dps)),
@@ -971,6 +978,15 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
       cat: (c && c.category ? String(c.category) : '')
     };
   }
+  // 同一个烙印在上层覆盖列表里可能以职业专属名字出现（光明烙印 / 音符烙印 / 墨汁烙印 / 水墨印记 / 圣光之痕），
+  // 方舟网格又单独记一条「烙印痕迹」；它们其实是同一个烙印效果。展示时统一合并成一条「烙印痕迹」，
+  // 用统一图标 buff_96.png，覆盖取最大值（同一效果重叠，不相加）。
+  const BRAND_TRACE_ICON = 'buff_96.png';
+  function isBrandInfo(bi) {
+    if (!bi) return false;
+    if (bi.ug === '210230') return true;
+    return /^(烙印痕迹|光明烙印|音符烙印|墨汁烙印|水墨印记|圣光之痕)$/.test(bi.name || '');
+  }
   // 每个玩家：他的伤害里有多少是在某个增益/减益生效时打出的
   // 料理、宠物这类全程常驻的增益没有分析意义，直接跳过
   const buffByPlayer = [];
@@ -997,13 +1013,24 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
           if (p.role !== 'support' && x.bi.sub === 'arkpassive') return false;
           return true;
         });
-      // 同一个 buff 可能对应多个编号（比如技能版和被动版同名），按名字合并只留覆盖最高的一条
+      // 同一个 buff 可能对应多个编号（比如技能版和被动版同名），按名字合并只留覆盖最高的一条；
+      // 各种职业专属的烙印与「烙印痕迹」合并成一条统一的「烙印痕迹」
       const seen = new Map();
       for (const x of cand) {
-        const ex = seen.get(x.bi.name);
-        if (!ex || x.covered > ex.covered) seen.set(x.bi.name, x);
+        const gk = isBrandInfo(x.bi) ? '#brand' : x.bi.name;
+        const ex = seen.get(gk);
+        if (!ex || x.covered > ex.covered) seen.set(gk, x);
       }
-      const rows = Array.from(seen.values())
+      const rows = Array.from(seen.entries())
+        .map(function (ent) {
+          const x = ent[1];
+          if (ent[0] !== '#brand') return x;
+          const ic = iconFileOk(BRAND_TRACE_ICON) ? BRAND_TRACE_ICON : x.bi.icon;
+          return {
+            key: x.key, covered: x.covered,
+            bi: Object.assign({}, x.bi, { name: '烙印痕迹', icon: ic, sup: false, cat: 'debuff', sub: 'arkgrid' })
+          };
+        })
         .sort(function (a, b) { return b.covered - a.covered; })
         .slice(0, 10)
         .map(function (x) {
@@ -1015,11 +1042,11 @@ function buildEncounterAnalysis(encId, ex, payload, rawRows) {
     buffByPlayer.sort(function (a, b) { return (orderMap.get(a.sid) || 0) - (orderMap.get(b.sid) || 0); });
   }
   // 辅助数据：原版插件在终态载荷的 byCaster[].finalEffectiveness 里已经算好每个辅助的 4 项覆盖率
-  // （brand = 烙印；buff_837/838/839.png = 增伤 / Z / T）。不同职业、不同技能对应的原始 buff 编号会变，
+  // （brand = 烙印；buff_837/838/839.png = 加攻 / Z / T）。不同职业、不同技能对应的原始 buff 编号会变，
   // 这里只认插件汇总好的 key，不再自己从 partyBuffedBy 里挑队伍增益（避免把护盾等也算进来）。
   const SUPPORT_METRICS = [
-    { keys: ['brand'], name: '烙印', icon: 'buff_60.png' },
-    { keys: ['buff_837.png', 'buff_837'], name: '增伤', icon: 'buff_837.png' },
+    { keys: ['brand'], name: '烙印', icon: BRAND_TRACE_ICON },
+    { keys: ['buff_837.png', 'buff_837'], name: '加攻', icon: 'buff_837.png' },
     { keys: ['buff_838.png', 'buff_838'], name: 'Z', icon: 'buff_838.png' },
     { keys: ['buff_839.png', 'buff_839'], name: 'T', icon: 'buff_839.png' }
   ];

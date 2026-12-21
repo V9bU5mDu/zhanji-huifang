@@ -79,6 +79,12 @@ function main() {
   } catch (e) {}
 
   const skills = {};
+  // 官方 / 旧版表里个别无名字技能的图标串了职业：例如 25000 / 25010 是刀锋（职业 402）的普通攻击，
+  // 却被写成诗人的 bd_skill_01_29.png（咏叹调图标）。重建时强制修正，避免重新生成后又显示诗人图标。
+  const SKILL_FIXES = {
+    '25000': ['普通攻击', 'bl_skill_01_0.png'],
+    '25010': ['普通攻击', 'bl_skill_01_0.png']
+  };
   let addByCur = 0, addByOld = 0;
   const allIds = new Set([...Object.keys(cur), ...Object.keys(old), ...used]);
   for (const id of allIds) {
@@ -93,6 +99,8 @@ function main() {
       if (name === '即时防御') icon = 'custom_guard.svg';
       else if (name || (a.classid >= 100 && a.classid < 1000) || used.has(id)) icon = 'unknown.png';
     }
+    const fix = SKILL_FIXES[id];
+    if (fix) { name = fix[0]; icon = fix[1]; }
     if (!icon && !name) continue;
     skills[id] = [name, icon];
     if (icon === a.icon && a.icon) addByCur++;

@@ -265,7 +265,7 @@ test('切换数据目录会清空所有数据相关缓存和正在跑的任务',
   app.refreshDataRoot();
 });
 
-test('辅助数据只列辅助职业，并且只保留烙印 / 增伤 / Z / T 四项', function () {
+test('辅助数据只列辅助职业，并且只保留烙印 / 加攻 / Z / T 四项', function () {
   const base = path.join(tmp, 'analysis-caster');
   fs.mkdirSync(base, { recursive: true });
   makeDb(base, {
@@ -319,10 +319,95 @@ test('辅助数据只列辅助职业，并且只保留烙印 / 增伤 / Z / T �
   assert.equal(res.empty, false);
   assert.deepEqual(res.buffByCaster.map(function (c) { return c.name; }), ['辅助甲']);
   const rows = res.buffByCaster[0].rows;
-  assert.deepEqual(rows.map(function (r) { return r.name; }), ['烙印', '增伤', 'Z', 'T']);
+  assert.deepEqual(rows.map(function (r) { return r.name; }), ['烙印', '加攻', 'Z', 'T']);
   assert.deepEqual(rows.map(function (r) { return r.rate; }), [90, 80, 70, 60]);
   assert.deepEqual(rows.map(function (r) { return r.covered; }), [90, 80, 70, 60]);
-  assert.deepEqual(rows.map(function (r) { return r.icon; }), ['buff_60.png', 'buff_837.png', 'buff_838.png', 'buff_839.png']);
+  assert.deepEqual(rows.map(function (r) { return r.icon; }), ['buff_96.png', 'buff_837.png', 'buff_838.png', 'buff_839.png']);
+});
+
+test('增益覆盖把职业专属烙印与烙印痕迹合并成一条，统一图标并取最高覆盖', function () {
+  const base = path.join(tmp, 'analysis-brand');
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 53,
+      started_at: '2026-01-05T00:00:00.000Z',
+      closed_at: '2026-01-05T00:01:00.000Z',
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', RUN) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1000, dps: 16.7, hitCount: 20, critRate: 0.5 },
+      uiRows: [
+        { sourceId: 'd1', playerName: '刀锋', classId: 402, isSupportB5A7: false, totalDamage: 1000, dps: 16.7, hitCount: 20, critCount: 10 }
+      ],
+      buffStats: {
+        buffCatalog: {
+          '301': { name: '光明烙印', icon: 'buff_60.png', category: 'debuff', subCategory: 'arkgrid', uniqueGroup: '210230' },
+          '302': { name: '烙印痕迹', icon: 'buff_96.png', category: 'debuff', subCategory: 'arkgrid', uniqueGroup: '608241000' },
+          '303': { name: '破甲', icon: 'buff_18.png', category: 'debuff', subCategory: 'classskill' },
+          '304': { name: '圣光之痕', icon: 'buff_61.png', category: 'debuff', subCategory: 'arkgrid' }
+        },
+        parties: [{ partyGroupIndex: 1, totalDamage: 1000 }],
+        bySource: [
+          { sourceId: 'd1', buffedBy: {}, debuffedBy: { '301': 500, '302': 800, '303': 300, '304': 600 } }
+        ]
+      }
+    }
+  });
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(53);
+  assert.equal(res.empty, false);
+  const rows = res.buffByPlayer[0].rows;
+  assert.deepEqual(rows.map(function (r) { return r.name; }), ['烙印痕迹', '破甲']);
+  const brand = rows[0];
+  assert.equal(brand.covered, 800);
+  assert.equal(brand.rate, 80);
+  assert.equal(brand.icon, 'buff_96.png');
+  assert.equal(brand.cat, 'debuff');
+  assert.equal(brand.sub, 'arkgrid');
+});
+
+test('技能元数据里刀锋技能 25000 / 25010 不再使用诗人图标', function () {
+  const meta = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'cache', 'skill_meta.json'), 'utf8')).skills;
+  assert.deepEqual(meta['25000'], ['普通攻击', 'bl_skill_01_0.png']);
+  assert.deepEqual(meta['25010'], ['普通攻击', 'bl_skill_01_0.png']);
+  // 诗人的咏叹调 21300 仍保留自己的图标，两者不再混淆
+  assert.equal(meta['21300'][1], 'bd_skill_01_29.png');
+  assert.notEqual(meta['25000'][1], meta['21300'][1]);
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'public', 'icons', 'skills', meta['25000'][1])), true);
+});
+
+test('分析技能行：载荷缺少真实技能名时，图标以本地 skill_meta 为准', function () {
+  const base = path.join(tmp, 'analysis-skill-icon');
+  fs.mkdirSync(base, { recursive: true });
+  makeDb(base, {
+    encounter: {
+      id: 54,
+      started_at: '2026-01-06T00:00:00.000Z',
+      closed_at: '2026-01-06T00:01:00.000Z',
+      duration_seconds: 60,
+      run_dir: path.join(base, 'runs', RUN) + '\\'
+    },
+    payload: {
+      summary: { durationMs: 60000, totalDamage: 1000, dps: 16.7, hitCount: 20, critRate: 0.5 },
+      uiRows: [
+        { sourceId: 'd1', playerName: '刀锋', classId: 402, isSupportB5A7: false, totalDamage: 1000, dps: 16.7, hitCount: 20, critCount: 10 }
+      ],
+      sourceSkillRows: [
+        {
+          sourceId: 'd1', skillId: 25000, skillIcon: 'bd_skill_01_29.png', skillDisplay: 'Skill 25000',
+          totalDamage: 1000, hitCount: 20, critCount: 10, castCount: 10
+        }
+      ]
+    }
+  });
+  testState.setDataRoot(base);
+  const res = app.readEncounterAnalysis(54);
+  assert.equal(res.empty, false);
+  assert.equal(res.skills.length, 1);
+  assert.equal(res.skills[0].name, '普通攻击');
+  assert.equal(res.skills[0].icon, 'bl_skill_01_0.png');
 });
 
 test('分析补上本地记录里有施放但终态载荷漏掉的玩家', function () {
